@@ -561,6 +561,10 @@ fn every_keyboard_action_works() {
     assert_eq!(h.app.list, 0, "next list wraps");
     h.key(KeyCode::BackTab);
     assert_eq!(h.app.list, 1, "previous list wraps");
+    h.key(KeyCode::Left);
+    assert_eq!(h.app.list, 0, "left arrow is previous list");
+    h.key(KeyCode::Right);
+    assert_eq!(h.app.list, 1, "right arrow is next list");
     h.key(KeyCode::Char('n'));
     h.type_str("Home");
     h.key(KeyCode::Enter);
