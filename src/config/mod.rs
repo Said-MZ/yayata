@@ -5,13 +5,12 @@ mod theme;
 
 pub use icons::Icons;
 pub use keys::{Action, Binding, KeyMap, parse_key};
+use theme::DEFAULT_THEME;
 pub use theme::{THEMES, Theme, ThemeError, parse_color};
 
 use ratatui::widgets::BorderType;
 use serde::Deserialize;
 use std::{collections::HashMap, io, path::Path};
-
-const DEFAULT_THEME: &str = "tokyonight";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {

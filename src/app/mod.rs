@@ -408,7 +408,8 @@ impl App {
         let current = THEMES
             .iter()
             .position(|t| *t == self.cfg.theme_name)
-            .unwrap_or(0);
+            // A user theme is not in THEMES: step on from the end so the cycle restarts at the first.
+            .unwrap_or(THEMES.len() - 1);
         let next = THEMES[(current + 1) % THEMES.len()];
         self.cfg.set_theme(next);
         self.flash(format!("theme: {next}"));

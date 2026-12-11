@@ -11,7 +11,7 @@ pub const THEMES: &[&str] = &[
     "rosepine",
 ];
 
-const DEFAULT_THEME: &str = "tokyonight";
+pub(super) const DEFAULT_THEME: &str = "tokyonight";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThemeError {
