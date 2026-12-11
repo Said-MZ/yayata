@@ -45,10 +45,6 @@ impl Target {
 pub struct HitMap(Vec<(Rect, Target)>);
 
 impl HitMap {
-    pub(crate) fn from_vec(hits: Vec<(Rect, Target)>) -> Self {
-        HitMap(hits)
-    }
-
     #[must_use]
     pub fn at(&self, column: u16, row: u16) -> Option<Target> {
         self.0
@@ -60,5 +56,11 @@ impl HitMap {
 
     pub fn iter(&self) -> impl Iterator<Item = &(Rect, Target)> {
         self.0.iter()
+    }
+}
+
+impl From<Vec<(Rect, Target)>> for HitMap {
+    fn from(hits: Vec<(Rect, Target)>) -> Self {
+        HitMap(hits)
     }
 }

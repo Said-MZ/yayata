@@ -1,6 +1,6 @@
 //! The todo rows, the "add" row and the scrollbar.
 use super::{Out, block, fit, width};
-use crate::app::{App, EditKind, Target};
+use crate::app::{App, EditKind, Target, Viewport};
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -22,7 +22,7 @@ pub fn rows_area(app: &App, area: Rect) -> Rect {
     )
 }
 
-pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
+pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut Out) {
     let theme = app.cfg.theme;
     let (done, total) = app.store.counts(app.list);
     let name = &app.store.lists[app.list].name;
@@ -36,7 +36,7 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
         .title(Line::from(progress).right_aligned());
     frame.render_widget(outer, area);
 
-    let rows = app.view.rows;
+    let rows = view.rows;
     let mut painter = Painter {
         buf: frame.buffer_mut(),
         app,
@@ -44,7 +44,7 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
         out,
     };
     for line in 0..rows.height {
-        let idx = app.view.offset + usize::from(line);
+        let idx = view.offset + usize::from(line);
         if idx > total {
             break;
         }
@@ -53,13 +53,21 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
 
     let hidden = (total + 1).saturating_sub(usize::from(rows.height));
     if hidden > 0 {
-        let mut state = ScrollbarState::new(hidden + 1).position(app.view.offset);
+        let mut state = ScrollbarState::new(hidden + 1).position(view.offset);
         let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None)
             .style(Style::new().fg(theme.border));
         frame.render_stateful_widget(bar, area, &mut state);
     }
+}
+
+/// Widest icon slot; longer config overrides are clipped so layout math cannot underflow.
+const MAX_SLOT: u16 = 8;
+
+/// Slot width for an icon: its width plus one space of click padding on both sides.
+fn slot(icon: &str) -> u16 {
+    (width(icon) + 2).min(MAX_SLOT)
 }
 
 /// Column layout of one row: marker, handle, checkbox, text, edit icon, delete icon.
@@ -77,10 +85,10 @@ impl Geometry {
         // each icon sits in a slot with one space of click padding on both sides
         Geometry {
             rows,
-            handle_w: width(&icons.handle) + 2,
-            check_w: width(&icons.checked).max(width(&icons.unchecked)) + 2,
-            edit_w: width(&icons.edit) + 2,
-            delete_w: width(&icons.delete) + 2,
+            handle_w: slot(&icons.handle),
+            check_w: slot(&icons.checked).max(slot(&icons.unchecked)),
+            edit_w: slot(&icons.edit),
+            delete_w: slot(&icons.delete),
         }
     }
 
@@ -94,7 +102,7 @@ impl Geometry {
         self.check_x() + self.check_w
     }
     fn edit_x(&self) -> u16 {
-        self.delete_x() - self.edit_w
+        self.delete_x().saturating_sub(self.edit_w)
     }
     fn delete_x(&self) -> u16 {
         self.rows.right().saturating_sub(self.delete_w)
@@ -103,7 +111,7 @@ impl Geometry {
         self.edit_x().saturating_sub(1).max(self.text_x())
     }
     fn text_width(&self) -> usize {
-        usize::from(self.text_end() - self.text_x())
+        usize::from(self.text_end().saturating_sub(self.text_x()))
     }
 }
 
@@ -169,7 +177,12 @@ impl Painter<'_> {
 
         if let Some(edit) = app.edit.as_ref().filter(|e| e.kind == EditKind::Todo(idx)) {
             let window = edit.window(geom.text_width().max(1));
-            let box_rect = Rect::new(geom.text_x(), y, geom.text_end() - geom.text_x(), 1);
+            let box_rect = Rect::new(
+                geom.text_x(),
+                y,
+                geom.text_end().saturating_sub(geom.text_x()),
+                1,
+            );
             self.buf.set_style(box_rect, Style::new().bg(theme.hover));
             self.buf.set_string(
                 geom.text_x(),
@@ -204,7 +217,10 @@ impl Painter<'_> {
         self.out
             .hit(at(geom.check_x(), geom.check_w), Target::Check(idx));
         self.out.hit(
-            at(geom.text_x(), geom.text_end() - geom.text_x() + 1),
+            at(
+                geom.text_x(),
+                geom.text_end().saturating_sub(geom.text_x()) + 1,
+            ),
             Target::Text(idx),
         );
         self.out

@@ -229,4 +229,64 @@ mod tests {
         let c = Config::from_toml("[keys]\nquit = [\"Q\"]").unwrap();
         assert_eq!(c.keys.bindings(Action::Quit)[0].text, "Q");
     }
+
+    #[test]
+    fn missing_file_gives_defaults_and_unreadable_path_errors() {
+        let dir = std::env::temp_dir().join(format!("yayata-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = Config::load(&dir.join("none.toml")).unwrap();
+        assert_eq!(missing.theme_name, "tokyonight");
+        let file = dir.join("c.toml");
+        std::fs::write(&file, "theme='nord'").unwrap();
+        assert_eq!(Config::load(&file).unwrap().theme_name, "nord");
+        // a directory cannot be read as a file
+        assert!(matches!(Config::load(&dir), Err(ConfigError::Io(_))));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unknown_icon_preset_icon_and_border_warn() {
+        let c = Config::from_toml("[icons]\npreset='emoji'\nnope='x'\n[layout]\nborder='wavy'")
+            .unwrap();
+        assert_eq!(c.warnings.len(), 3, "{:?}", c.warnings);
+        assert_eq!(c.icons, Icons::default());
+        assert_eq!(c.layout.border, BorderType::Rounded);
+    }
+
+    #[test]
+    fn every_border_name_maps() {
+        for (name, border) in [
+            ("plain", BorderType::Plain),
+            ("double", BorderType::Double),
+            ("thick", BorderType::Thick),
+            ("rounded", BorderType::Rounded),
+        ] {
+            let c = Config::from_toml(&format!("[layout]\nborder='{name}'")).unwrap();
+            assert_eq!(c.layout.border, border);
+        }
+    }
+
+    #[test]
+    fn set_theme_switches_known_themes_only() {
+        let mut c = Config::default();
+        c.set_theme("gruvbox");
+        assert_eq!(c.theme_name, "gruvbox");
+        c.set_theme("nope");
+        assert_eq!(c.theme_name, "gruvbox");
+    }
+
+    #[test]
+    fn all_invalid_keys_fall_back_to_defaults_but_empty_list_unbinds() {
+        let c = Config::from_toml("[keys]\nquit=['nokey']\nundo=[]").unwrap();
+        assert_eq!(
+            c.keys.bindings(Action::Quit)[0].text,
+            "q",
+            "defaults restored"
+        );
+        assert!(
+            c.keys.bindings(Action::Undo).is_empty(),
+            "explicit empty list unbinds"
+        );
+        assert!(c.warnings.iter().any(|w| w.contains("using defaults")));
+    }
 }

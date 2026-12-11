@@ -64,6 +64,12 @@ fn draw_new_tab(frame: &mut Frame, app: &App, x: u16, inner: Rect, out: &mut Out
         None => format!(" {} ", app.cfg.icons.add),
     };
     let label_width = width(&label).max(3);
+    // While naming a list the box must stay visible, so it shifts left over the overflowing tabs.
+    let x = if naming.is_some() {
+        x.min(inner.right().saturating_sub(label_width))
+    } else {
+        x
+    };
     if x + label_width > inner.right() {
         return;
     }

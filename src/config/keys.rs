@@ -171,8 +171,8 @@ impl KeyMap {
                     Some(list) => list.iter().map(String::as_str).collect(),
                     None => action.default_keys().to_vec(),
                 };
-                let parsed = sources
-                    .into_iter()
+                let parsed: Vec<Binding> = sources
+                    .iter()
                     .filter_map(|text| {
                         let binding = Binding::parse(text);
                         if binding.is_none() {
@@ -181,6 +181,21 @@ impl KeyMap {
                         binding
                     })
                     .collect();
+                // An override whose keys are all invalid must not leave the action unreachable.
+                // An explicitly empty list still unbinds on purpose.
+                let parsed = if parsed.is_empty() && !sources.is_empty() {
+                    warnings.push(format!(
+                        "keys.{}: no valid key, using defaults",
+                        action.name()
+                    ));
+                    action
+                        .default_keys()
+                        .iter()
+                        .filter_map(|t| Binding::parse(t))
+                        .collect()
+                } else {
+                    parsed
+                };
                 (action, parsed)
             })
             .collect();
@@ -212,9 +227,12 @@ impl KeyMap {
 #[must_use]
 pub fn parse_key(text: &str) -> Option<(KeyCode, KeyModifiers)> {
     let mut mods = KeyModifiers::NONE;
-    let mut parts: Vec<&str> = text.split('+').collect();
-    let last = parts.pop().filter(|l| !l.is_empty()).unwrap_or("+");
-    for part in parts {
+    // "+" itself is a key: "+" and "ctrl++" split before the last char, not on it.
+    let (prefix, last) = match text.strip_suffix('+') {
+        Some(rest) if rest.is_empty() || rest.ends_with('+') => (rest.trim_end_matches('+'), "+"),
+        _ => text.rsplit_once('+').unwrap_or(("", text)),
+    };
+    for part in prefix.split('+').filter(|p| !p.is_empty()) {
         mods |= match part.to_lowercase().as_str() {
             "ctrl" | "c" => KeyModifiers::CONTROL,
             "alt" | "a" => KeyModifiers::ALT,
@@ -352,5 +370,46 @@ mod tests {
             assert!(!keys.bindings(action).is_empty(), "{action:?}");
             assert_eq!(Action::from_name(action.name()), Some(action));
         }
+    }
+
+    #[test]
+    fn every_named_key_parses() {
+        for (name, code) in [
+            ("esc", KeyCode::Esc),
+            ("escape", KeyCode::Esc),
+            ("enter", KeyCode::Enter),
+            ("return", KeyCode::Enter),
+            ("tab", KeyCode::Tab),
+            ("backspace", KeyCode::Backspace),
+            ("del", KeyCode::Delete),
+            ("up", KeyCode::Up),
+            ("down", KeyCode::Down),
+            ("left", KeyCode::Left),
+            ("right", KeyCode::Right),
+            ("home", KeyCode::Home),
+            ("end", KeyCode::End),
+            ("pageup", KeyCode::PageUp),
+            ("pagedown", KeyCode::PageDown),
+        ] {
+            assert_eq!(parse_key(name), Some((code, KeyModifiers::NONE)), "{name}");
+        }
+        assert_eq!(
+            parse_key("s+a"),
+            Some((KeyCode::Char('A'), KeyModifiers::NONE))
+        );
+        assert_eq!(
+            parse_key("c+a"),
+            Some((KeyCode::Char('a'), KeyModifiers::CONTROL))
+        );
+        assert_eq!(
+            parse_key("+"),
+            Some((KeyCode::Char('+'), KeyModifiers::NONE))
+        );
+    }
+
+    #[test]
+    fn unknown_action_and_unparsable_key_warn() {
+        let (_, warnings) = map(&[("zzz", &["x"]), ("quit", &["q", "wat+"])]);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
     }
 }

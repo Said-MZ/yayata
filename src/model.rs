@@ -1,7 +1,8 @@
 //! Core todo logic: lists, items, undo/redo and JSON persistence. No UI code here.
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -83,7 +84,10 @@ pub struct Store {
 
 impl Store {
     #[must_use]
-    pub fn new(lists: Vec<List>) -> Self {
+    pub fn new(mut lists: Vec<List>) -> Self {
+        if lists.is_empty() {
+            lists.push(List::named("Inbox")); // the app always needs one list to show
+        }
         Store {
             lists,
             history: History::default(),
@@ -149,10 +153,19 @@ impl Store {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(io_err)?;
         }
-        let tmp = path.with_extension("json.tmp");
+        // Per-process temp name: two running instances never share a half-written file.
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         let json = serde_json::to_string_pretty(self).map_err(|e| io_err(e.into()))?;
-        fs::write(&tmp, json).map_err(io_err)?;
-        fs::rename(tmp, path).map_err(io_err)
+        let write = || -> io::Result<()> {
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?; // data must be on disk before the rename makes it visible
+            fs::rename(&tmp, path)
+        };
+        write().map_err(|source| {
+            let _ = fs::remove_file(&tmp);
+            io_err(source)
+        })
     }
 
     /// Counter that changes on every mutation, so callers know when to save.
@@ -414,5 +427,84 @@ mod tests {
         );
         assert!(Store::load(&dir.join("missing.json")).is_ok());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn empty_stores_get_an_inbox_and_empty_file_lists_too() {
+        assert_eq!(Store::new(vec![]).lists.len(), 1);
+        let dir = std::env::temp_dir().join(format!("yayata-empty-{}", std::process::id()));
+        let p = dir.join("t.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&p, r#"{"lists":[]}"#).unwrap();
+        assert_eq!(Store::load(&p).unwrap().lists[0].name, "Inbox");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn io_errors_are_typed_and_leave_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("yayata-ioerr-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("sub");
+        fs::write(&blocker, "x").unwrap();
+        let s = store();
+        assert!(matches!(
+            s.save(&blocker.join("t.json")),
+            Err(StoreError::Io { .. })
+        ));
+        // reading a directory as a file is an Io error, not "missing"
+        assert!(matches!(Store::load(&dir), Err(StoreError::Io { .. })));
+        // rename onto a directory fails after the temp file was written: it is cleaned up
+        let target = dir.join("is_a_dir");
+        fs::create_dir_all(&target).unwrap();
+        assert!(s.save(&target).is_err());
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_operations_change_nothing() {
+        let mut s = store();
+        let before = s.lists.clone();
+        assert_eq!(s.add_list("  "), None);
+        assert!(!s.rename_list(0, " "));
+        assert!(!s.rename_list(0, "A"), "same name is not a change");
+        assert!(!s.rename_list(9, "Z"));
+        assert!(!s.delete_list(9));
+        assert_eq!(s.delete(0, 9), None);
+        assert!(!s.move_item_in_group(0, 0, 0));
+        assert_eq!(s.counts(9), (0, 0));
+        assert_eq!(s.item(9, 0), None);
+        assert_eq!(s.lists, before);
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let mut s = Store::new(vec![List {
+            name: "A".into(),
+            items: vec![],
+        }]);
+        for i in 0..(UNDO_LIMIT + 20) {
+            s.add(0, &format!("t{i}"));
+        }
+        let mut undone = 0;
+        while s.undo() {
+            undone += 1;
+        }
+        assert_eq!(undone, UNDO_LIMIT);
+        assert_eq!(s.lists[0].items.len(), 20, "older changes cannot be undone");
+    }
+
+    #[test]
+    fn sample_has_two_lists_and_rev_tracks_changes() {
+        let mut s = Store::sample();
+        assert_eq!(s.lists.len(), 2);
+        let r = s.rev();
+        s.toggle(0, 0);
+        assert!(s.rev() > r);
     }
 }

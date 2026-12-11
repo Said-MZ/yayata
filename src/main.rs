@@ -4,7 +4,7 @@ use ratatui::{
     crossterm::{
         event::{
             self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste,
-            EnableMouseCapture, Event, KeyEventKind,
+            EnableMouseCapture,
         },
         execute,
     },
@@ -34,15 +34,10 @@ fn load_app() -> Result<App> {
 
 fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     while !app.quit {
-        term.draw(|frame| ui::draw(frame, app))?;
+        ui::render(term, app)?;
         let wait = Duration::from_millis(if app.dragging() { 60 } else { 500 });
         if event::poll(wait)? {
-            match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => app.on_key(key),
-                Event::Mouse(mouse) => app.on_mouse(mouse),
-                Event::Paste(text) => app.on_paste(&text),
-                _ => {}
-            }
+            app.on_event(event::read()?);
         } else {
             app.tick();
         }
@@ -81,7 +76,11 @@ fn run() -> Result<()> {
     }));
     execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)
         .context("cannot enable mouse support")?;
-    event_loop(&mut term, &mut app).context("terminal error")
+    event_loop(&mut term, &mut app).context("terminal error")?;
+    if app.has_unsaved() {
+        eprintln!("yayata: unsaved changes were discarded");
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

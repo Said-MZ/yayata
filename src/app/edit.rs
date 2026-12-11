@@ -1,5 +1,6 @@
 //! Single-line text buffer for inline editing (pure, no UI or store access).
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use unicode_width::UnicodeWidthChar;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
@@ -104,15 +105,43 @@ impl Edit {
         true
     }
 
-    /// Visible part for a box `width` columns wide (shortcut: char based, wide glyphs may overflow).
+    /// Visible part for a box `width` columns wide, scrolled so the cursor stays in view.
+    /// Widths are terminal columns, so CJK and emoji never spill out of the box.
     #[must_use]
     pub fn window(&self, width: usize) -> Window {
-        let start = (self.cur + 1).saturating_sub(width);
+        let chars: Vec<char> = self.buf.chars().collect();
+        let cols = |range: &[char]| range.iter().map(|c| c.width().unwrap_or(0)).sum::<usize>();
+        let mut start = 0;
+        while start < self.cur && cols(&chars[start..self.cur]) + 1 > width {
+            start += 1;
+        }
+        let mut used = 0;
+        let text: String = chars[start..]
+            .iter()
+            .take_while(|c| {
+                used += c.width().unwrap_or(0);
+                used <= width
+            })
+            .collect();
         Window {
-            text: self.buf.chars().skip(start).take(width).collect(),
-            col: u16::try_from(self.cur - start).unwrap_or(u16::MAX),
+            text,
+            col: u16::try_from(cols(&chars[start..self.cur])).unwrap_or(u16::MAX),
             start,
         }
+    }
+
+    /// Put the cursor at the char under screen column `col` of a window starting at char `first`.
+    pub fn set_cursor_at_column(&mut self, first: usize, col: usize) {
+        let mut used = 0;
+        let mut cur = first;
+        for c in self.buf.chars().skip(first) {
+            used += c.width().unwrap_or(0);
+            if used > col {
+                break;
+            }
+            cur += 1;
+        }
+        self.set_cursor(cur);
     }
 }
 
@@ -171,5 +200,34 @@ mod tests {
                 start: 0
             }
         );
+    }
+
+    #[test]
+    fn right_end_and_cursor_from_column() {
+        let mut e = Edit::new(EditKind::NewTodo, "ab界c");
+        e.apply(key(KeyCode::Home));
+        e.apply(key(KeyCode::Right));
+        assert_eq!(e.cursor(), 1);
+        e.apply(key(KeyCode::End));
+        assert_eq!(e.cursor(), 4);
+        assert!(!e.apply(key(KeyCode::F(5))));
+        // columns: a=0 b=1 界=2..3 c=4
+        e.set_cursor_at_column(0, 3);
+        assert_eq!(e.cursor(), 2, "inside a wide char stays before it");
+        e.set_cursor_at_column(0, 4);
+        assert_eq!(e.cursor(), 3);
+        e.set_cursor_at_column(0, 99);
+        assert_eq!(e.cursor(), 4);
+    }
+
+    #[test]
+    fn window_never_exceeds_width_with_wide_chars() {
+        let e = Edit::new(EditKind::NewTodo, "界界界界界");
+        let w = e.window(6);
+        assert!(
+            unicode_width::UnicodeWidthStr::width(w.text.as_str()) <= 6,
+            "{w:?}"
+        );
+        assert!(usize::from(w.col) < 6, "cursor column {} fits", w.col);
     }
 }

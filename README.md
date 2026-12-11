@@ -66,7 +66,8 @@ Colors: `bg fg dim accent accent2 done select hover border danger success bar`. 
 ## Develop
 
 ```sh
-cargo test                                          # model, config, and headless UI/mouse tests
+cargo test                                          # model, config, headless UI/mouse tests, CLI tests
+cargo llvm-cov --fail-under-lines 90                # coverage gate used in CI (needs cargo-llvm-cov)
 cargo run --example screenshot -- gruvbox out.svg   # render a theme to SVG
 ```
 

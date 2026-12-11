@@ -6,6 +6,12 @@ use std::time::{Duration, Instant};
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const SCROLL_STEP: usize = 3;
 
+#[derive(Clone, Copy)]
+enum Wheel {
+    Up,
+    Down,
+}
+
 impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         let target = self.hits.at(event.column, event.row);
@@ -13,30 +19,33 @@ impl App {
             MouseEventKind::Moved => self.hover = target,
             // The wheel must not scroll the list behind the help overlay.
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.show_help => {}
-            MouseEventKind::ScrollUp => self.scroll(true, target),
-            MouseEventKind::ScrollDown => self.scroll(false, target),
+            MouseEventKind::ScrollUp => self.scroll(Wheel::Up, target),
+            MouseEventKind::ScrollDown => self.scroll(Wheel::Down, target),
             MouseEventKind::Down(MouseButton::Left) => self.click(target, event.column),
             MouseEventKind::Down(MouseButton::Right) => self.right_click(target),
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.row),
             MouseEventKind::Up(MouseButton::Left) => self.drag = None,
             _ => {}
         }
-        self.persist();
+        self.autosave();
     }
 
     /// Wheel over the tabs switches list; anywhere else it scrolls the todos.
-    fn scroll(&mut self, up: bool, target: Option<Target>) {
+    fn scroll(&mut self, wheel: Wheel, target: Option<Target>) {
         if matches!(target, Some(Target::Tab(_) | Target::NewTab)) {
             // finish any inline edit before the list changes under it
             self.commit_edit();
             let last = self.store.lists.len() - 1;
-            self.switch_list(if up {
-                self.list.saturating_sub(1)
-            } else {
-                (self.list + 1).min(last)
+            self.switch_list(match wheel {
+                Wheel::Up => self.list.saturating_sub(1),
+                Wheel::Down => (self.list + 1).min(last),
             });
         } else {
-            self.view.scroll(up, SCROLL_STEP, self.items_len() + 1);
+            let total = self.items_len() + 1;
+            match wheel {
+                Wheel::Up => self.view.scroll_up(SCROLL_STEP, total),
+                Wheel::Down => self.view.scroll_down(SCROLL_STEP, total),
+            }
         }
         self.hover = target;
     }
@@ -74,7 +83,7 @@ impl App {
             (EditKind::Todo(i), Target::Text(j)) if i == j
         ) || matches!((edit.kind, target), (EditKind::NewTodo, Target::AddRow));
         if inside {
-            edit.set_cursor(first + usize::from(column.saturating_sub(text_x)));
+            edit.set_cursor_at_column(first, usize::from(column.saturating_sub(text_x)));
         }
         inside
     }
@@ -90,8 +99,9 @@ impl App {
         // Clicking anywhere else finishes an inline edit (like blur in a GUI).
         self.commit_edit();
         let Some(target) = target else { return };
+        let double = self.is_double_click(target);
         match target {
-            Target::Tab(i) if self.is_double_click(target) => {
+            Target::Tab(i) if double => {
                 self.start_edit(EditKind::RenameList(i));
             }
             Target::Tab(i) => self.switch_list(i),
@@ -100,13 +110,16 @@ impl App {
                 self.sel = i;
                 self.store.toggle(self.list, i);
             }
-            Target::Text(i) if self.is_double_click(target) => {
+            Target::Text(i) if double => {
                 self.sel = i;
                 self.start_edit(EditKind::Todo(i));
             }
             Target::Handle(i) | Target::Text(i) => {
                 self.sel = i;
-                self.drag = Some(Drag { moved: false, y: 0 });
+                self.drag = Some(Drag {
+                    moved: false,
+                    y: None,
+                });
             }
             Target::EditBtn(i) => {
                 self.sel = i;
@@ -126,7 +139,7 @@ impl App {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
-        drag.y = y;
+        drag.y = Some(y);
         if todos == 0 {
             return;
         }

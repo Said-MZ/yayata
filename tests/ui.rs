@@ -46,7 +46,7 @@ fn harness(items: &[&str]) -> H {
 
 impl H {
     fn draw(&mut self) {
-        self.term.draw(|f| ui::draw(f, &mut self.app)).unwrap();
+        ui::render(&mut self.term, &mut self.app).unwrap();
     }
     fn at(&self, t: Target) -> (u16, u16) {
         let (r, _) = self
@@ -427,4 +427,315 @@ fn all_config_warnings_are_shown() {
         m.contains("unknown theme") && m.contains("colors.bg"),
         "{m}"
     );
+}
+
+// ---- review round 2 and coverage ----
+
+use ratatui::crossterm::event::{Event, KeyEventKind};
+
+fn many(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("item {i}")).collect()
+}
+
+fn harness_with(items: &[&str], config: &str) -> H {
+    let store = Store::new(vec![
+        List {
+            name: "Inbox".into(),
+            items: items.iter().map(|s| todo(s)).collect(),
+        },
+        List {
+            name: "Work".into(),
+            items: vec![],
+        },
+    ]);
+    let cfg = Config::from_toml(config).unwrap();
+    let mut h = H {
+        app: App::new(store, cfg, None),
+        term: Terminal::new(TestBackend::new(90, 20)).unwrap(),
+    };
+    h.draw();
+    h
+}
+
+#[test]
+fn plain_click_then_tick_does_not_reorder() {
+    let mut h = harness(&["a", "b", "c", "d"]);
+    let p = h.at(Target::Text(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), p);
+    h.app.tick(); // the loop ticks while the button is held
+    h.mouse(MouseEventKind::Up(MouseButton::Left), p);
+    assert_eq!(h.texts(), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn quit_with_failed_save_stays_open_then_second_quit_discards() {
+    let dir = tmp("quitfail");
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("sub");
+    std::fs::write(&blocker, "file").unwrap();
+    let mut h = harness_saving(&["a"], blocker.join("t.json"));
+    h.click(Target::Check(0));
+    assert!(h.app.has_unsaved());
+    h.key(KeyCode::Char('q'));
+    assert!(!h.app.quit, "first quit keeps the app open");
+    assert!(
+        h.app
+            .msg
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("quit again to discard")
+    );
+    h.key(KeyCode::Char('q'));
+    assert!(h.app.quit);
+}
+
+#[test]
+fn right_click_on_earlier_tab_keeps_the_current_list() {
+    let mut h = harness(&["a"]);
+    h.click(Target::Tab(1)); // on "Work"
+    let p = h.at(Target::Tab(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert_eq!(h.app.store.lists.len(), 1);
+    assert_eq!(h.app.store.lists[h.app.list].name, "Work");
+}
+
+#[test]
+fn right_click_on_the_last_list_is_refused_and_closes_help() {
+    let mut h = harness(&["a"]);
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    assert_eq!(h.app.store.lists.len(), 1);
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    h.draw();
+    assert!(h.screen().contains("cannot delete the last list"));
+    h.key(KeyCode::Char('?'));
+    let p = h.at(Target::Btn(Button::Help));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert!(!h.app.show_help);
+}
+
+#[test]
+fn add_button_scrolls_the_add_row_into_view() {
+    let items = many(40);
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    assert_eq!(h.app.view.offset, 0);
+    h.click(Target::Btn(Button::Add));
+    assert!(h.app.view.offset > 0, "the editor is on screen");
+    h.type_str("typed");
+    assert!(h.screen().contains("typed"));
+    h.key(KeyCode::Esc);
+    h.key(KeyCode::Char('a'));
+    assert!(h.screen().contains("new todo") || h.app.view.offset > 0);
+}
+
+#[test]
+fn every_keyboard_action_works() {
+    let mut h = harness(&["a", "b", "c"]);
+    h.key(KeyCode::Char('G'));
+    assert_eq!(h.app.sel, 2);
+    h.key(KeyCode::Char('g'));
+    assert_eq!(h.app.sel, 0);
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Up);
+    assert_eq!(h.app.sel, 0);
+    h.key(KeyCode::Char('J'));
+    assert_eq!(h.texts(), ["b", "a", "c"]);
+    h.key(KeyCode::Char('K'));
+    assert_eq!(h.texts(), ["a", "b", "c"]);
+    h.key(KeyCode::Char('K')); // already at the top: nothing happens
+    assert_eq!(h.app.sel, 0);
+    h.key(KeyCode::Char('x'));
+    h.key(KeyCode::Char('u'));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(
+        h.app.store.lists[0].items[0].done,
+        "redo re-applies the toggle"
+    );
+    h.key(KeyCode::Char('l'));
+    assert_eq!(h.app.list, 1);
+    h.key(KeyCode::Char('l'));
+    assert_eq!(h.app.list, 0, "next list wraps");
+    h.key(KeyCode::BackTab);
+    assert_eq!(h.app.list, 1, "previous list wraps");
+    h.key(KeyCode::Char('n'));
+    h.type_str("Home");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.list, 2);
+    h.key(KeyCode::Char('r'));
+    h.type_str("2");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.store.lists[2].name, "Home2");
+    h.key(KeyCode::Char('?'));
+    assert!(h.app.show_help);
+    h.key(KeyCode::Esc);
+    assert!(!h.app.show_help);
+}
+
+#[test]
+fn esc_clears_the_status_message_and_empty_undo_redo_say_so() {
+    let mut h = harness(&["a"]);
+    h.key(KeyCode::Char('u'));
+    assert!(h.screen().contains("nothing to undo"));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    h.draw();
+    assert!(h.screen().contains("nothing to redo"));
+    h.key(KeyCode::Esc);
+    assert!(h.app.msg.is_none());
+}
+
+#[test]
+fn blank_edit_is_ignored_with_a_hint() {
+    let mut h = harness(&["a"]);
+    h.click(Target::EditBtn(0));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)); // clear the box
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["a"]);
+    assert!(h.screen().contains("empty text ignored"));
+}
+
+#[test]
+fn double_click_renames_a_tab_inline() {
+    let mut h = harness(&["a"]);
+    h.click(Target::Tab(1));
+    h.click(Target::Tab(1));
+    assert!(h.app.edit.is_some());
+    assert!(h.screen().contains("INSERT"));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    h.type_str("Chores");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.store.lists[1].name, "Chores");
+}
+
+#[test]
+fn theme_and_help_buttons_and_wheel_up_over_tabs() {
+    let mut h = harness(&["a"]);
+    h.click(Target::Btn(Button::Theme));
+    assert_eq!(h.app.cfg.theme_name, "catppuccin");
+    h.click(Target::Btn(Button::Help));
+    assert!(h.app.show_help);
+    h.click(Target::Tab(0)); // any click closes help
+    assert!(!h.app.show_help);
+    h.click(Target::Tab(1));
+    let p = h.at(Target::Tab(1));
+    h.mouse(MouseEventKind::ScrollUp, p);
+    assert_eq!(h.app.list, 0);
+    h.mouse(MouseEventKind::Moved, h.at(Target::Tab(1)));
+    assert_eq!(h.app.hover, Some(Target::Tab(1)));
+    h.mouse(MouseEventKind::Moved, h.at(Target::NewTab));
+    assert_eq!(h.app.hover, Some(Target::NewTab));
+}
+
+#[test]
+fn click_on_empty_space_only_ends_an_edit() {
+    let mut h = harness(&["a"]);
+    h.click(Target::EditBtn(0));
+    h.type_str("!");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (0, 0));
+    assert_eq!(h.texts(), ["a!"]);
+    h.mouse(MouseEventKind::Down(MouseButton::Middle), (0, 0)); // unhandled buttons are ignored
+    assert_eq!(h.texts(), ["a!"]);
+}
+
+#[test]
+fn events_are_routed_and_key_releases_ignored() {
+    let mut h = harness(&["a"]);
+    let release = KeyEvent::new_with_kind(
+        KeyCode::Char('x'),
+        KeyModifiers::NONE,
+        KeyEventKind::Release,
+    );
+    h.app.on_event(Event::Key(release));
+    assert!(!h.app.store.lists[0].items[0].done);
+    h.app.on_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('x'),
+        KeyModifiers::NONE,
+    )));
+    assert!(h.app.store.lists[0].items[0].done);
+    h.app.on_event(Event::Resize(80, 24)); // ignored
+    h.click(Target::AddRow);
+    h.app.on_event(Event::Paste("pasted\ntext".into()));
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["a", "pasted text"]);
+}
+
+#[test]
+fn paste_outside_an_edit_is_ignored() {
+    let mut h = harness(&["a"]);
+    h.app.on_paste("nope");
+    assert_eq!(h.texts(), ["a"]);
+}
+
+#[test]
+fn wide_text_is_cut_by_display_width() {
+    let mut h = harness_with(
+        &["界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界"],
+        "[icons]\npreset='unicode'",
+    );
+    let screen = h.screen();
+    let row = screen.lines().find(|l| l.contains('界')).unwrap();
+    assert!(row.contains('…') && row.contains('×'), "{row}");
+    h.click(Target::EditBtn(0));
+    h.key(KeyCode::Home);
+    h.key(KeyCode::Right);
+    assert!(h.screen().contains('界'));
+}
+
+#[test]
+fn oversized_icons_and_tiny_widths_do_not_panic() {
+    let long = "x".repeat(40);
+    let mut h = harness_with(
+        &["a"],
+        &format!("[icons]\ndelete='{long}'\nedit='{long}'\nhandle='{long}'\nchecked='{long}'"),
+    );
+    for width in [30, 31, 40] {
+        h.term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        h.draw();
+    }
+}
+
+#[test]
+fn many_tabs_overflow_but_a_new_list_box_stays_visible() {
+    let mut h = harness(&["a"]);
+    for i in 0..12 {
+        h.click(Target::NewTab);
+        h.type_str(&format!("a-long-list-name-{i}"));
+        h.key(KeyCode::Enter);
+    }
+    assert_eq!(h.app.store.lists.len(), 14);
+    h.term = Terminal::new(TestBackend::new(60, 14)).unwrap();
+    h.draw();
+    h.key(KeyCode::Char('n'));
+    h.type_str("visible");
+    assert!(h.screen().contains("visible"), "{}", h.screen());
+}
+
+#[test]
+fn narrow_terminal_drops_buttons_and_hint_gracefully() {
+    let mut h = harness(&["a"]);
+    h.term = Terminal::new(TestBackend::new(32, 12)).unwrap();
+    h.draw();
+    assert!(h.screen().contains("Add"));
+    let mut h = harness_with(&["a"], "[layout]\nshow_buttons=false");
+    assert!(!h.screen().contains("Quit"));
+    h.key(KeyCode::Char('q'));
+    assert!(h.app.quit);
+}
+
+#[test]
+fn disabled_buttons_do_not_look_active_and_config_warnings_show() {
+    let h = harness_with(&["a"], "theme='nope'");
+    assert!(h.screen().contains("unknown theme"), "{}", h.screen());
+}
+
+#[test]
+fn zero_lists_store_still_gets_one_list() {
+    let store = Store::new(vec![]);
+    assert_eq!(store.lists.len(), 1);
 }

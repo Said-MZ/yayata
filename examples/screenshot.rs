@@ -50,7 +50,7 @@ fn render(theme: &str) -> (Buffer, Color) {
     .expect("valid config");
     let mut app = App::new(sample_store(), config, None);
     let mut term = Terminal::new(TestBackend::new(100, 16)).expect("test terminal");
-    term.draw(|f| ui::draw(f, &mut app)).expect("draw");
+    ui::render(&mut term, &mut app).expect("draw");
     app.sel = 2;
     let (rect, _) = *app
         .hits
@@ -63,7 +63,7 @@ fn render(theme: &str) -> (Buffer, Color) {
         row: rect.y,
         modifiers: KeyModifiers::NONE,
     });
-    term.draw(|f| ui::draw(f, &mut app)).expect("draw");
+    ui::render(&mut term, &mut app).expect("draw");
     (term.backend().buffer().clone(), app.cfg.theme.bg)
 }
 

@@ -11,7 +11,10 @@ use crate::{
     config::{Config, THEMES},
     model::{Store, StoreError},
 };
-use ratatui::layout::Rect;
+use ratatui::{
+    crossterm::event::{Event, KeyEventKind},
+    layout::Rect,
+};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -63,12 +66,13 @@ impl Viewport {
             .min(total.saturating_sub(usize::from(self.rows.height)));
     }
 
-    fn scroll(&mut self, up: bool, step: usize, total: usize) {
-        self.offset = if up {
-            self.offset.saturating_sub(step)
-        } else {
-            self.offset + step
-        };
+    fn scroll_up(&mut self, step: usize, total: usize) {
+        self.offset = self.offset.saturating_sub(step);
+        self.clamp_offset(total);
+    }
+
+    fn scroll_down(&mut self, step: usize, total: usize) {
+        self.offset += step;
         self.clamp_offset(total);
     }
 
@@ -94,11 +98,20 @@ impl Viewport {
     }
 }
 
+/// What the last frame learned about the screen; `App::apply` stores it for input handling.
+#[derive(Debug)]
+pub struct Feedback {
+    pub view: Viewport,
+    pub hits: HitMap,
+    pub edit_pos: Option<(u16, usize)>,
+}
+
 /// An active mouse drag that reorders a todo.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     moved: bool,
-    y: u16,
+    /// Last pointer row from a real drag event; None until the pointer has moved.
+    y: Option<u16>,
 }
 
 /// Saves the store, remembering the last revision that reached the disk.
@@ -109,9 +122,13 @@ struct Saver {
 }
 
 impl Saver {
+    fn is_dirty(&self, store: &Store) -> bool {
+        store.rev() != self.saved_rev
+    }
+
     /// Writes only when the store changed. A failed save is retried on the next call.
     fn flush(&mut self, store: &Store) -> Result<(), StoreError> {
-        if store.rev() != self.saved_rev {
+        if self.is_dirty(store) {
             if let Some(path) = &self.path {
                 store.save(path)?;
             }
@@ -139,12 +156,13 @@ pub struct App {
     drag: Option<Drag>,
     last_click: Option<(Instant, Target)>,
     undo_focus: Option<usize>,
+    discard_unsaved: bool,
     saver: Saver,
 }
 
 impl App {
     #[must_use]
-    pub fn new(store: Store, cfg: Config, data_path: Option<PathBuf>) -> App {
+    pub fn new(store: Store, cfg: Config, data_path: Option<PathBuf>) -> Self {
         let mut app = App {
             saver: Saver {
                 path: data_path,
@@ -164,12 +182,30 @@ impl App {
             drag: None,
             last_click: None,
             undo_focus: None,
+            discard_unsaved: false,
             cfg,
         };
         if !app.cfg.warnings.is_empty() {
             app.flash(format!("config: {}", app.cfg.warnings.join("; ")));
         }
         app
+    }
+
+    /// Route one terminal event to the right handler. Key releases and unknown events are ignored.
+    pub fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
+            Event::Mouse(mouse) => self.on_mouse(mouse),
+            Event::Paste(text) => self.on_paste(&text),
+            _ => {}
+        }
+    }
+
+    /// Take over the screen geometry measured while drawing.
+    pub fn apply(&mut self, feedback: Feedback) {
+        self.view = feedback.view;
+        self.hits = feedback.hits;
+        self.edit_pos = feedback.edit_pos;
     }
 
     pub fn flash(&mut self, text: impl Into<String>) {
@@ -192,11 +228,11 @@ impl App {
 
     /// Timer tick: keep scrolling while the pointer rests above/below the list during a drag.
     pub fn tick(&mut self) {
-        if let Some(drag) = self.drag
-            && self.view.is_outside(drag.y)
+        if let Some(Drag { y: Some(y), .. }) = self.drag
+            && self.view.is_outside(y)
         {
-            self.drag_to(drag.y);
-            self.persist();
+            self.drag_to(y);
+            self.autosave();
         }
     }
 
@@ -218,10 +254,27 @@ impl App {
     }
 
     /// Save after a change. A failure stays flagged and is retried on the next event.
-    fn persist(&mut self) {
-        if let Err(e) = self.saver.flush(&self.store) {
+    fn persist(&mut self) -> Result<(), StoreError> {
+        let result = self.saver.flush(&self.store);
+        if result.is_ok() {
+            self.discard_unsaved = false;
+        }
+        result
+    }
+
+    /// Event-handler save. A failure is shown, except right after a quit warning (which has its own text).
+    fn autosave(&mut self) {
+        if let Err(e) = self.persist()
+            && !self.discard_unsaved
+        {
             self.flash(format!("save failed (will retry): {e}"));
         }
+    }
+
+    /// True when quitting now would lose changes that could not be saved.
+    #[must_use]
+    pub fn has_unsaved(&self) -> bool {
+        self.saver.is_dirty(&self.store)
     }
 
     fn switch_list(&mut self, i: usize) {
@@ -240,6 +293,9 @@ impl App {
         };
         if let Some(text) = text {
             self.edit = Some(Edit::new(kind, text));
+            if kind == EditKind::NewTodo {
+                self.view.show_row(self.items_len()); // the add row is where typing happens
+            }
         }
     }
 
@@ -279,11 +335,18 @@ impl App {
     }
 
     /// Quit keeps an open inline edit (same rule as blur-to-commit) and flushes the save.
+    /// If the save fails, the first quit stays open and says why; a second quit discards.
     fn quit_now(&mut self) {
         self.commit_edit();
         self.drag = None;
+        if let Err(e) = self.persist()
+            && !self.discard_unsaved
+        {
+            self.discard_unsaved = true;
+            self.flash(format!("not saved: {e} - quit again to discard"));
+            return;
+        }
         self.quit = true;
-        self.persist();
     }
 
     fn delete_sel(&mut self) {
@@ -296,6 +359,9 @@ impl App {
     fn delete_list(&mut self, i: usize) {
         if self.store.delete_list(i) {
             self.undo_focus = Some(i);
+            if i < self.list {
+                self.list -= 1; // lists after `i` shifted down; stay on the same list
+            }
             self.flash("list deleted - press u or click Undo");
             self.clamp();
         } else {
@@ -303,27 +369,32 @@ impl App {
         }
     }
 
-    fn undo(&mut self, redo: bool) {
+    fn undo(&mut self) {
         let lists_before = self.store.lists.len();
-        let (done, what) = if redo {
-            (self.store.redo(), "redo")
-        } else {
-            (self.store.undo(), "undo")
-        };
-        self.flash(if done {
-            what.to_string()
-        } else {
-            format!("nothing to {what}")
-        });
+        let done = self.store.undo();
+        self.report_history(done, "undo");
         // undoing a list delete brings that list (and the user's view of it) back
         if done
-            && !redo
             && self.store.lists.len() > lists_before
             && let Some(i) = self.undo_focus.take()
         {
             self.switch_list(i.min(self.store.lists.len() - 1));
         }
         self.clamp();
+    }
+
+    fn redo(&mut self) {
+        let done = self.store.redo();
+        self.report_history(done, "redo");
+        self.clamp();
+    }
+
+    fn report_history(&mut self, done: bool, what: &str) {
+        self.flash(if done {
+            what.to_string()
+        } else {
+            format!("nothing to {what}")
+        });
     }
 
     fn cycle_theme(&mut self) {
@@ -339,8 +410,8 @@ impl App {
     fn press(&mut self, button: Button) {
         match button {
             Button::Add => self.start_edit(EditKind::NewTodo),
-            Button::Undo => self.undo(false),
-            Button::Redo => self.undo(true),
+            Button::Undo => self.undo(),
+            Button::Redo => self.redo(),
             Button::Theme => self.cycle_theme(),
             Button::Help => self.show_help = true,
             Button::Quit => self.quit_now(),

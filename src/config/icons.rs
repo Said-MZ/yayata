@@ -92,3 +92,44 @@ impl Default for Icons {
         Icons::nerd()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_differ_and_unknown_is_none() {
+        let (nerd, unicode, ascii) = (
+            Icons::preset("nerd").unwrap(),
+            Icons::preset("unicode").unwrap(),
+            Icons::preset("ascii").unwrap(),
+        );
+        assert_eq!(nerd, Icons::default());
+        assert!(nerd != unicode && unicode != ascii);
+        assert_eq!(ascii.checked, "[x]");
+        assert_eq!(Icons::preset("emoji"), None);
+    }
+
+    #[test]
+    fn set_overrides_each_named_icon_and_rejects_unknown() {
+        let mut icons = Icons::ascii();
+        for name in [
+            "checked",
+            "unchecked",
+            "add",
+            "delete",
+            "edit",
+            "handle",
+            "list",
+            "sep_left",
+            "sep_right",
+        ] {
+            assert!(icons.set(name, "Z"), "{name}");
+        }
+        assert_eq!(
+            (icons.checked.as_str(), icons.sep_right.as_str()),
+            ("Z", "Z")
+        );
+        assert!(!icons.set("nope", "Z"));
+    }
+}

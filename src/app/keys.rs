@@ -15,7 +15,7 @@ impl App {
         } else if key.code == KeyCode::Esc {
             self.msg = None;
         }
-        self.persist();
+        self.autosave();
     }
 
     fn edit_key(&mut self, key: KeyEvent) {
@@ -46,8 +46,8 @@ impl App {
             Action::Add => self.start_edit(EditKind::NewTodo),
             Action::Edit => self.start_edit(EditKind::Todo(sel)),
             Action::Delete => self.delete_sel(),
-            Action::Undo => self.undo(false),
-            Action::Redo => self.undo(true),
+            Action::Undo => self.undo(),
+            Action::Redo => self.redo(),
             Action::MoveUp => self.move_sel(sel.checked_sub(1)),
             Action::MoveDown => self.move_sel(Some(sel + 1)),
             Action::NextList => self.switch_list((list + 1) % self.store.lists.len()),
@@ -60,7 +60,9 @@ impl App {
             Action::Theme => self.cycle_theme(),
             Action::Help => self.show_help = true,
         }
-        self.view.show_row(self.sel);
+        if self.edit.is_none() {
+            self.view.show_row(self.sel); // an opened editor already scrolled itself into view
+        }
     }
 
     fn move_sel(&mut self, to: Option<usize>) {
