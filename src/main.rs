@@ -10,13 +10,13 @@ use ratatui::{
     },
 };
 use std::{io, process::ExitCode, time::Duration};
-use yayata::{app::App, config::Config, model::Store, ui};
-
-const HELP: &str = "yayata - mouse-first todo app
-
-config: $YAYATA_CONFIG or ~/.config/yayata/config.toml
-data:   $YAYATA_DATA, else the default file named below
-keys:   press ? inside the app";
+use yayata::{
+    app::App,
+    cli::{self, Cli},
+    config::Config,
+    model::Store,
+    ui,
+};
 
 /// Load config and data. A corrupt data file is an error, never silently replaced.
 fn load_app() -> Result<App> {
@@ -59,8 +59,8 @@ impl Drop for TerminalGuard {
     }
 }
 
-/// Run the UI. The terminal guard drops when this returns, before the caller prints anything.
-fn run_tui(app: &mut App) -> Result<()> {
+/// Run the terminal UI. The terminal guard drops when this returns, before the caller prints anything.
+fn run_tui_app(app: &mut App) -> Result<()> {
     let mut term = ratatui::init();
     let _guard = TerminalGuard;
     // A panic hook also turns off mouse capture; ratatui's own hook only resets the screen.
@@ -74,18 +74,9 @@ fn run_tui(app: &mut App) -> Result<()> {
     event_loop(&mut term, app).context("terminal error")
 }
 
-fn run() -> Result<()> {
-    if std::env::args().any(|a| a == "-h" || a == "--help") {
-        println!("{HELP}");
-        println!(
-            "\nactive data file: {}",
-            yayata::data_path()
-                .map_or_else(|| "none (sample data)".into(), |p| p.display().to_string())
-        );
-        return Ok(());
-    }
+fn run_tui() -> Result<()> {
     let mut app = load_app()?;
-    run_tui(&mut app)?;
+    run_tui_app(&mut app)?;
     // Printed on the normal screen: inside the alternate screen it would vanish on restore.
     if let Some(notice) = app.exit_notice() {
         eprintln!("yayata: {notice}");
@@ -94,11 +85,30 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let cli = Cli::from_env(yayata::data_path().as_deref());
+    let result = match &cli.command {
+        None => run_tui(),
+        Some(command) => run_command(command, cli.json),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(e) if cli.json => {
+            eprintln!("{}", serde_json::json!({ "error": format!("{e:#}") }));
+            ExitCode::FAILURE
+        }
         Err(e) => {
             eprintln!("yayata: {e:#}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_command(command: &cli::Command, json: bool) -> Result<()> {
+    let data = yayata::data_path().context("no data file: set $YAYATA_DATA or $HOME")?;
+    let env = cli::Env {
+        data: &data,
+        home: std::env::var_os("HOME").map(Into::into),
+        json,
+    };
+    cli::run(command, &env, &mut io::stdout().lock())
 }

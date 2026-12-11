@@ -9,7 +9,7 @@ pub use hit::{Button, HitMap, Target};
 
 use crate::{
     config::{Config, THEMES},
-    model::{Store, StoreError},
+    model::{self, Stamp, Store, StoreError},
 };
 use ratatui::{
     crossterm::event::{Event, KeyEventKind},
@@ -151,14 +151,25 @@ impl TabDrag {
     }
 }
 
-/// Saves the store, remembering the last revision that reached the disk.
+/// Saves the store, remembering the last revision that reached the disk and what the file
+/// looked like then, so a change made by another process is noticed, never overwritten.
 #[derive(Debug)]
 struct Saver {
     path: Option<PathBuf>,
     saved_rev: u64,
+    seen: Option<Stamp>,
 }
 
 impl Saver {
+    fn new(path: Option<PathBuf>, rev: u64) -> Self {
+        let seen = path.as_deref().and_then(model::stamp);
+        Saver {
+            path,
+            saved_rev: rev,
+            seen,
+        }
+    }
+
     fn is_dirty(&self, store: &Store) -> bool {
         store.rev() != self.saved_rev
     }
@@ -167,7 +178,12 @@ impl Saver {
     fn flush(&mut self, store: &Store) -> Result<(), StoreError> {
         if self.is_dirty(store) {
             if let Some(path) = &self.path {
-                store.save(path)?;
+                let _lock = model::lock(path)?;
+                if model::stamp(path) != self.seen {
+                    return Err(StoreError::Changed { path: path.clone() });
+                }
+                store.write(path)?;
+                self.seen = model::stamp(path);
             }
             self.saved_rev = store.rev();
         }
@@ -205,10 +221,7 @@ impl App {
     #[must_use]
     pub fn new(store: Store, cfg: Config, data_path: Option<PathBuf>) -> Self {
         let mut app = App {
-            saver: Saver {
-                path: data_path,
-                saved_rev: store.rev(),
-            },
+            saver: Saver::new(data_path, store.rev()),
             store,
             list: 0,
             sel: 0,
@@ -237,6 +250,7 @@ impl App {
 
     /// Route one terminal event to the right handler. Key releases and unknown events are ignored.
     pub fn on_event(&mut self, event: Event) {
+        self.sync_external();
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
             Event::Mouse(mouse) => self.on_mouse(mouse),
@@ -277,6 +291,7 @@ impl App {
 
     /// Timer tick: keep scrolling while the pointer rests above/below the list during a drag.
     pub fn tick(&mut self) {
+        self.sync_external();
         if let Some(Drag {
             y: Some(y), col, ..
         }) = self.drag
@@ -284,6 +299,43 @@ impl App {
         {
             self.drag_to(col, y);
             self.autosave();
+        }
+    }
+
+    /// Pick up a change another process made to the data file (the command line, an agent).
+    /// Waits while an edit or drag is open. A change not yet saved here is dropped, since
+    /// the file is never overwritten blindly. Undo history does not survive a reload.
+    fn sync_external(&mut self) {
+        let Some(path) = self.saver.path.clone() else {
+            return;
+        };
+        let now = model::stamp(&path);
+        if now == self.saver.seen
+            || self.edit.is_some()
+            || self.drag.is_some()
+            || self.tab_drag.is_some()
+        {
+            return;
+        }
+        if now.is_none() {
+            self.saver.seen = None; // deleted: the next save writes it afresh
+            return;
+        }
+        match Store::load(&path) {
+            Ok(store) => {
+                let dropped = self.saver.is_dirty(&self.store);
+                self.store = store;
+                self.saver.saved_rev = self.store.rev();
+                self.saver.seen = now;
+                self.clamp();
+                self.flash(if dropped {
+                    "reloaded (your unsaved change was dropped)"
+                } else {
+                    "reloaded: file changed elsewhere"
+                });
+            }
+            // keep `seen` as it was: saves stay refused instead of overwriting the bad file
+            Err(e) => self.flash(format!("cannot reload: {e}")),
         }
     }
 
@@ -557,5 +609,30 @@ impl App {
             Button::Help => self.show_help = true,
             Button::Quit => self.quit_now(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saver_refuses_to_overwrite_a_file_another_process_changed() {
+        let dir = std::env::temp_dir().join(format!("yayata-saver-{}", std::process::id()));
+        let path = dir.join("t.json");
+        let mut store = Store::sample();
+        store.save(&path).unwrap();
+        let mut saver = Saver::new(Some(path.clone()), store.rev());
+        store.toggle(0, 0);
+        Store::update(&path, |other| {
+            Ok::<_, StoreError>(other.add(0, "from the cli"))
+        })
+        .unwrap();
+        assert!(matches!(
+            saver.flush(&store),
+            Err(StoreError::Changed { .. })
+        ));
+        assert!(saver.is_dirty(&store), "still unsaved, so quit warns");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1400,3 +1400,73 @@ fn the_delete_prompt_sits_on_the_todos_row_when_a_fold_shifts_the_rows() {
         .to_string();
     assert!(line.contains("Delete \"c\"?"), "{line}");
 }
+
+fn started_with_a_file(name: &str) -> (H, std::path::PathBuf) {
+    let path = tmp(name).join("t.json");
+    let mut h = harness_saving(&["a"], path.clone());
+    h.click(Target::Check(0)); // the first save creates the file
+    assert!(path.exists());
+    (h, path)
+}
+
+fn cli_adds(path: &std::path::Path, text: &str) {
+    Store::update(path, |s| Ok::<_, yayata::model::StoreError>(s.add(0, text))).unwrap();
+}
+
+#[test]
+fn the_app_reloads_when_another_process_changes_the_file() {
+    let (mut h, path) = started_with_a_file("reload");
+    cli_adds(&path, "from the cli");
+    h.app.tick();
+    h.draw();
+    assert_eq!(h.texts(), ["a", "from the cli"]);
+    assert!(h.screen().contains("reloaded"));
+    assert!(
+        h.app.store.lists[0].items[0].done,
+        "the app's own earlier change is in the file"
+    );
+    h.click(Target::Check(1));
+    assert!(
+        saved(&path).lists[0].items[1].done,
+        "and the app saves on top of the reloaded data"
+    );
+}
+
+#[test]
+fn reload_waits_for_an_open_edit_and_a_pending_change_is_dropped_not_merged() {
+    let (mut h, path) = started_with_a_file("reload-edit");
+    h.click(Target::AddRow);
+    h.type_str("mine");
+    cli_adds(&path, "theirs");
+    h.app.tick();
+    assert!(h.app.edit.is_some(), "typing is not interrupted");
+    assert_eq!(h.texts(), ["a"]);
+    h.key(KeyCode::Enter); // save is refused: the file changed
+    assert!(h.screen().contains("changed on disk"), "{}", h.screen());
+    assert_eq!(
+        saved(&path).lists[0].items.len(),
+        2,
+        "their todo is still in the file"
+    );
+    h.key(KeyCode::Esc);
+    h.app.tick();
+    h.draw();
+    assert_eq!(h.texts(), ["a", "theirs"]);
+    assert!(h.screen().contains("dropped"), "{}", h.screen());
+}
+
+#[test]
+fn an_unreadable_changed_file_is_never_overwritten() {
+    let (mut h, path) = started_with_a_file("reload-bad");
+    std::fs::write(&path, "{ bad").unwrap();
+    h.click(Target::Check(0));
+    assert!(h.screen().contains("save failed"), "{}", h.screen());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ bad");
+    std::fs::remove_file(&path).unwrap();
+    h.app.tick();
+    h.click(Target::Check(0));
+    assert!(
+        path.exists(),
+        "a deleted file is written afresh by the next change"
+    );
+}

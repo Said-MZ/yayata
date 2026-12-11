@@ -2,8 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    fs::TryLockError,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// One todo. Todos are stored as a flat outline: a todo's children follow it with a
@@ -18,11 +20,15 @@ pub struct Todo {
     /// Children are hidden. Only meaningful when the todo has children.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collapsed: bool,
+    /// Unique in the store and never reused while the todo exists. The command line addresses
+    /// todos by it, since positions shift while the app is open. Older files get ids on load.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u64,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde's skip_serializing_if needs
-fn is_zero(n: &usize) -> bool {
-    *n == 0
+fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
+    *n == T::default()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +145,8 @@ impl List {
 pub enum StoreError {
     #[error("cannot access {}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
+    #[error("file changed on disk, not overwritten")]
+    Changed { path: PathBuf },
     #[error("{} is not valid todo data (not overwriting it): {source}", path.display())]
     Corrupt {
         path: PathBuf,
@@ -154,6 +162,63 @@ pub enum Undo {
 }
 
 const UNDO_LIMIT: usize = 200;
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Exclusive lock on the data file's neighbour `<file>.lock`; released when dropped.
+/// Everything that writes the data file takes it.
+#[derive(Debug)]
+pub struct Lock {
+    _file: fs::File,
+}
+
+/// # Errors
+/// Fails when the lock file cannot be created, or another process holds the lock for 5 s.
+pub fn lock(path: &Path) -> Result<Lock, StoreError> {
+    lock_for(path, LOCK_WAIT)
+}
+
+fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
+    let io_err = |source| StoreError::Io {
+        path: path.into(),
+        source,
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io_err)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_file_name(name))
+        .map_err(io_err)?;
+    let give_up = Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Lock { _file: file }),
+            Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(io_err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "another yayata holds the lock",
+                )));
+            }
+            Err(TryLockError::Error(e)) => return Err(io_err(e)),
+        }
+    }
+}
+
+/// When and how big the data file is; changes when another process writes it.
+pub type Stamp = (SystemTime, u64);
+
+#[must_use]
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
 
 /// Snapshot-based undo/redo (snapshots are small; simplicity wins) plus a change counter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -203,11 +268,37 @@ impl Store {
         if lists.is_empty() {
             lists.push(List::named("Inbox")); // the app always needs one list to show
         }
-        lists.iter_mut().for_each(List::normalize);
-        Store {
+        let mut store = Store {
             lists,
             history: History::default(),
+        };
+        store.tidy();
+        store
+    }
+
+    /// Repair depths and give todos without an id one (ids are never reused within a store).
+    fn tidy(&mut self) {
+        self.lists.iter_mut().for_each(List::normalize);
+        let mut last = self.last_id();
+        let missing = self.lists.iter_mut().flat_map(|l| &mut l.items);
+        for todo in missing.filter(|t| t.id == 0) {
+            last += 1;
+            todo.id = last;
         }
+    }
+
+    fn last_id(&self) -> u64 {
+        let todos = self.lists.iter().flat_map(|l| &l.items);
+        todos.map(|t| t.id).max().unwrap_or(0)
+    }
+
+    /// (list, index) of the todo with this id.
+    #[must_use]
+    pub fn locate(&self, id: u64) -> Option<(usize, usize)> {
+        self.lists.iter().enumerate().find_map(|(l, list)| {
+            let i = list.items.iter().position(|t| t.id == id)?;
+            Some((l, i))
+        })
     }
 
     /// First-run content that also teaches the mouse gestures.
@@ -255,15 +346,55 @@ impl Store {
         if store.lists.is_empty() {
             store.lists.push(List::named("Inbox"));
         }
-        store.lists.iter_mut().for_each(List::normalize);
+        store.tidy();
         Ok(store)
     }
 
-    /// Write via temp file + rename so a crash never leaves a half-written file.
+    /// Like `load`, but a missing file gives an empty store (for the command line, which
+    /// should not invent sample todos).
+    ///
+    /// # Errors
+    /// Same as `load`.
+    pub fn load_or_empty(path: &Path) -> Result<Self, StoreError> {
+        if path.exists() {
+            Store::load(path)
+        } else {
+            Ok(Store::new(vec![]))
+        }
+    }
+
+    /// Read, change and write the file while holding its lock, so a change made by another
+    /// process (the app, or another command) between the read and the write cannot be lost.
+    /// Nothing is written when `change` fails.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be locked, read or written, or when `change` fails.
+    pub fn update<T, E: From<StoreError>>(
+        path: &Path,
+        change: impl FnOnce(&mut Store) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let _lock = lock(path)?;
+        let mut store = Store::load_or_empty(path)?;
+        let out = change(&mut store)?;
+        store.write(path)?;
+        Ok(out)
+    }
+
+    /// Save under the file lock.
+    ///
+    /// # Errors
+    /// Fails when the lock or the file cannot be written.
+    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+        let _lock = lock(path)?;
+        self.write(path)
+    }
+
+    /// Write via temp file + rename so a crash never leaves a half-written file. The caller
+    /// holds the lock.
     ///
     /// # Errors
     /// Fails when the directory or file cannot be written.
-    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+    pub fn write(&self, path: &Path) -> Result<(), StoreError> {
         let io_err = |source| StoreError::Io {
             path: path.into(),
             source,
@@ -323,9 +454,11 @@ impl Store {
             return None;
         }
         self.snapshot();
+        let id = self.last_id() + 1;
         let items = &mut self.lists[list].items;
         items.push(Todo {
             text: text.into(),
+            id,
             ..Todo::default()
         });
         Some(items.len() - 1)
@@ -338,6 +471,32 @@ impl Store {
         self.snapshot();
         let todo = &mut self.lists[list].items[i];
         todo.done = !todo.done;
+        true
+    }
+
+    /// Check or uncheck; false when there is no such todo. Not a change when already so.
+    pub fn set_done(&mut self, list: usize, i: usize, done: bool) -> bool {
+        match self.item(list, i) {
+            Some(todo) if todo.done != done => self.toggle(list, i),
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// Move the todo and its children to the end of another list, at top level.
+    pub fn move_to_list(&mut self, from: usize, i: usize, to: usize) -> bool {
+        if from == to || to >= self.lists.len() || self.item(from, i).is_none() {
+            return false;
+        }
+        self.snapshot();
+        let source = &mut self.lists[from];
+        let end = source.subtree_end(i);
+        let base = source.items[i].depth;
+        let mut block: Vec<Todo> = source.items.drain(i..end).collect();
+        for todo in &mut block {
+            todo.depth -= base;
+        }
+        self.lists[to].items.append(&mut block);
         true
     }
 
@@ -900,7 +1059,12 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(
             again,
-            serde_json::from_str::<serde_json::Value>(old).unwrap()
+            // the old file gains only ids; nothing else changes
+            serde_json::from_str::<serde_json::Value>(
+                &old.replace(r#""done":true"#, r#""done":true,"id":1"#)
+                    .replace(r#""done":false"#, r#""done":false,"id":2"#)
+            )
+            .unwrap()
         );
         let skewed = r#"{"lists":[{"name":"A","items":[{"text":"x","done":false,"depth":3},{"text":"y","done":false,"depth":9}]}]}"#;
         fs::write(&p, skewed).unwrap();
@@ -958,5 +1122,83 @@ mod tests {
         // d dragged up onto c: gap before c (2) slides back to before a (1)
         assert_eq!(l.pass_by(4, 3, 0, true), 1);
         assert_eq!(l.pass_by(4, 0, 0, true), 0);
+    }
+
+    #[test]
+    fn ids_are_assigned_kept_and_never_reused_while_todos_exist() {
+        let mut s = tree(&["a:0", "b:0"]);
+        assert_eq!(s.locate(2), Some((0, 1)));
+        s.move_subtree(0, 1, 0, 0, Undo::New);
+        assert_eq!(s.locate(2), Some((0, 0)), "ids follow the todo");
+        let i = s.add(0, "c").unwrap();
+        assert_eq!(s.lists[0].items[i].id, 3);
+        assert_eq!(s.locate(9), None);
+    }
+
+    #[test]
+    fn set_done_is_idempotent_and_move_to_list_flattens_the_subtree() {
+        let mut s = tree(&["a:0", "b:1", "c:2", "d:0"]);
+        s.add_list("Other");
+        assert!(s.set_done(0, 0, true) && s.set_done(0, 0, true));
+        assert!(s.lists[0].items[0].done);
+        assert!(!s.set_done(0, 9, true));
+        assert!(s.move_to_list(0, 1, 1));
+        assert_eq!(shape(&s), ["a:0", "d:0"]);
+        let moved: Vec<_> = s.lists[1]
+            .items
+            .iter()
+            .map(|t| (t.text.as_str(), t.depth))
+            .collect();
+        assert_eq!(moved, [("b", 0), ("c", 1)]);
+        assert!(!s.move_to_list(0, 0, 0) && !s.move_to_list(0, 0, 5) && !s.move_to_list(0, 9, 1));
+    }
+
+    #[test]
+    fn update_is_locked_atomic_and_skips_the_write_on_error() {
+        let dir = std::env::temp_dir().join(format!("yayata-upd-{}", std::process::id()));
+        let p = dir.join("t.json");
+        assert_eq!(Store::load_or_empty(&p).unwrap().lists[0].name, "Inbox");
+        let id = Store::update(&p, |s| {
+            Ok::<_, StoreError>(s.add(0, "x").map(|i| s.lists[0].items[i].id))
+        })
+        .unwrap();
+        assert_eq!(id, Some(1));
+        let failed = Store::update(&p, |s| {
+            s.add(0, "y");
+            Err::<(), _>(StoreError::Changed { path: p.clone() })
+        });
+        assert!(failed.is_err());
+        assert_eq!(
+            Store::load(&p).unwrap().lists[0].items.len(),
+            1,
+            "failed change is not written"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_held_lock_blocks_others_until_released() {
+        let dir = std::env::temp_dir().join(format!("yayata-lock-{}", std::process::id()));
+        let p = dir.join("t.json");
+        let held = lock(&p).unwrap();
+        let err = lock_for(&p, Duration::from_millis(60)).unwrap_err();
+        assert!(
+            matches!(&err, StoreError::Io { source, .. } if source.kind() == io::ErrorKind::TimedOut),
+            "{err}"
+        );
+        drop(held);
+        assert!(lock_for(&p, Duration::from_millis(60)).is_ok());
+        let blocked = dir.join("file");
+        fs::write(&blocked, "x").unwrap();
+        assert!(
+            lock(&blocked.join("t.json")).is_err(),
+            "no directory to hold the lock file"
+        );
+        assert!(
+            StoreError::Changed { path: p }
+                .to_string()
+                .contains("changed on disk")
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 }
