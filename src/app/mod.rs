@@ -121,6 +121,24 @@ struct Drag {
     y: Option<u16>,
 }
 
+/// A tab being dragged. The list moves only on release, so the user can still cancel.
+#[derive(Clone, Copy, Debug)]
+pub struct TabDrag {
+    pub from: usize,
+    /// Gap (0..=tabs) the pointer is over; None until the pointer has moved.
+    pub gap: Option<usize>,
+}
+
+impl TabDrag {
+    /// Index the tab ends at when dropped now, or None when that changes nothing.
+    #[must_use]
+    pub fn target(self) -> Option<usize> {
+        let gap = self.gap?;
+        let to = if gap > self.from { gap - 1 } else { gap };
+        (to != self.from).then_some(to)
+    }
+}
+
 /// Saves the store, remembering the last revision that reached the disk.
 #[derive(Debug)]
 struct Saver {
@@ -162,6 +180,7 @@ pub struct App {
     pub quit: bool,
     pub msg: Option<Flash>,
     drag: Option<Drag>,
+    tab_drag: Option<TabDrag>,
     last_click: Option<(Instant, Target)>,
     undo_focus: Option<usize>,
     /// Counts input events; lets a quit warning apply to the very next event only.
@@ -191,6 +210,7 @@ impl App {
             quit: false,
             msg: None,
             drag: None,
+            tab_drag: None,
             last_click: None,
             undo_focus: None,
             events: 0,
@@ -230,6 +250,11 @@ impl App {
     #[must_use]
     pub fn items_len(&self) -> usize {
         self.store.lists[self.list].items.len()
+    }
+
+    #[must_use]
+    pub fn tab_drag(&self) -> Option<TabDrag> {
+        self.tab_drag
     }
 
     /// True while a drag is active, so the main loop polls fast enough to auto-scroll.
@@ -355,6 +380,7 @@ impl App {
     fn quit_now(&mut self) {
         self.commit_edit();
         self.drag = None;
+        self.tab_drag = None;
         if let Err(e) = self.persist()
             && self.quit_warned_at != self.events.checked_sub(1)
         {

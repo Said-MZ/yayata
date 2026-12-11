@@ -1,5 +1,5 @@
-//! Mouse handling: click, double-click, drag-to-reorder, wheel.
-use super::{App, Drag, EditKind, Target};
+//! Mouse handling: click, double-click, drag-to-reorder (todos and tabs), wheel.
+use super::{App, Drag, EditKind, TabDrag, Target};
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,11 @@ impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         self.next_event();
         let target = self.hits.at(event.column, event.row);
+        if matches!(event.kind, MouseEventKind::Down(_)) {
+            // a new press starts afresh: a drag left over from a lost release must not survive it
+            self.drag = None;
+            self.tab_drag = None;
+        }
         match event.kind {
             MouseEventKind::Moved => self.hover = target,
             // The wheel must not scroll the list behind the help overlay.
@@ -25,8 +30,11 @@ impl App {
             MouseEventKind::ScrollDown => self.scroll(Wheel::Down, target),
             MouseEventKind::Down(MouseButton::Left) => self.click(target, event.column),
             MouseEventKind::Down(MouseButton::Right) => self.right_click(target),
+            MouseEventKind::Drag(MouseButton::Left) if self.tab_drag.is_some() => {
+                self.tab_drag_to(event.column, event.row);
+            }
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.row),
-            MouseEventKind::Up(MouseButton::Left) => self.drag = None,
+            MouseEventKind::Up(MouseButton::Left) => self.release(event.row),
             _ => {}
         }
         self.autosave();
@@ -121,7 +129,10 @@ impl App {
             Target::Tab(i) if double => {
                 self.start_edit(EditKind::RenameList(i));
             }
-            Target::Tab(i) => self.switch_list(i),
+            Target::Tab(i) => {
+                self.switch_list(i);
+                self.tab_drag = Some(TabDrag { from: i, gap: None });
+            }
             Target::NewTab => self.start_edit(EditKind::NewList),
             Target::Check(i) => {
                 self.sel = i;
@@ -148,6 +159,47 @@ impl App {
             Target::AddRow => self.start_edit(EditKind::NewTodo),
             Target::Btn(button) => self.press(button),
             Target::ConfirmDelete | Target::ConfirmCancel => {} // only exist while the prompt is open
+        }
+    }
+
+    /// Is screen row `y` the tab row?
+    fn over_tabs(&self, y: u16) -> bool {
+        let mut tabs = self
+            .hits
+            .iter()
+            .filter(|(_, t)| matches!(t, Target::Tab(_)));
+        tabs.any(|(rect, _)| rect.y == y)
+    }
+
+    /// The pointer is over the gap after as many tabs as lie left of it. Off the tab row
+    /// there is no gap: the bar disappears, and releasing there cancels the drag. Tabs that
+    /// overflow the bar have no hit rect, so a drag past the last visible tab lands before them.
+    fn tab_drag_to(&mut self, column: u16, row: u16) {
+        self.last_click = None; // moving the pointer ends any double-click in progress
+        let gap = self
+            .hits
+            .iter()
+            .filter(|(rect, target)| {
+                matches!(target, Target::Tab(_)) && rect.x + rect.width / 2 <= column
+            })
+            .count();
+        let over = self.over_tabs(row);
+        if let Some(drag) = self.tab_drag.as_mut() {
+            drag.gap = over.then_some(gap);
+        }
+    }
+
+    /// Button released: end any drag. A dragged tab drops where the bar was, unless the
+    /// pointer is off the tab row.
+    fn release(&mut self, row: u16) {
+        self.drag = None;
+        let on_tabs = self.over_tabs(row);
+        if let Some(drag) = self.tab_drag.take()
+            && on_tabs
+            && let Some(to) = drag.target()
+            && self.store.move_list(drag.from, to)
+        {
+            self.list = to;
         }
     }
 
