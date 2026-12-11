@@ -15,7 +15,7 @@ use yayata::{app::App, config::Config, model::Store, ui};
 const HELP: &str = "yayata - mouse-first todo app
 
 config: $YAYATA_CONFIG or ~/.config/yayata/config.toml
-data:   $YAYATA_DATA or ~/.local/share/yayata/todos.json
+data:   $YAYATA_DATA or ~/.local/share/yayata/todos.json (yayata-dev in debug builds)
 keys:   press ? inside the app";
 
 /// Load config and data. A corrupt data file is an error, never silently replaced.
@@ -77,6 +77,12 @@ fn run_tui(app: &mut App) -> Result<()> {
 fn run() -> Result<()> {
     if std::env::args().any(|a| a == "-h" || a == "--help") {
         println!("{HELP}");
+        #[cfg(debug_assertions)]
+        println!(
+            "\ndebug build, active data file: {}",
+            yayata::data_path()
+                .map_or_else(|| "none (sample data)".into(), |p| p.display().to_string())
+        );
         return Ok(());
     }
     let mut app = load_app()?;

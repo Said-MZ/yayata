@@ -29,6 +29,19 @@ fn help_prints_usage_and_exits_zero() {
     );
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn debug_help_shows_active_data_path() {
+    let d = dir("helppath");
+    let data = d.join("t.json");
+    let out = yayata(&data, &d.join("c.toml")).arg("-h").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(&format!("active data file: {}", data.display())),
+        "{text}"
+    );
+}
+
 #[test]
 fn corrupt_data_file_fails_without_touching_it() {
     let d = dir("corrupt");

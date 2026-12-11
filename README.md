@@ -45,7 +45,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 
 ## Data
 
-Todos are stored as JSON in `~/.local/share/yayata/todos.json` (`$XDG_DATA_HOME` is honored, or set `$YAYATA_DATA`). The file is saved after every change. Undo history lives only in memory.
+Todos are stored as JSON in `~/.local/share/yayata/todos.json` (`$XDG_DATA_HOME` is honored, or set `$YAYATA_DATA`). Debug builds (`cargo run`) use `~/.local/share/yayata-dev/todos.json` instead, so development never touches your real todos; `--help` prints the active path in debug builds. `$YAYATA_DATA` overrides both. The file is saved after every change. Undo history lives only in memory.
 
 ## Config
 
@@ -76,6 +76,8 @@ Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$
 Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
 
 ## Develop
+
+Debug builds keep their data in the `yayata-dev` directory, release builds in `yayata`. Config is shared in both, so a dev build uses your real theme and keys.
 
 ```sh
 cargo test                                          # model, config, headless UI/mouse tests, CLI tests
