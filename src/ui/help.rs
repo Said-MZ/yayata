@@ -9,10 +9,11 @@ use ratatui::{
     widgets::{Clear, Paragraph},
 };
 
-const MOUSE_HELP: [(&str, &str); 7] = [
+const MOUSE_HELP: [(&str, &str); 8] = [
     ("click checkbox", "toggle"),
     ("double-click text", "edit"),
-    ("drag handle/text", "reorder"),
+    ("drag handle/text", "reorder, drag sideways to nest"),
+    ("click chevron", "fold / unfold"),
     ("drag tab", "reorder lists"),
     ("right-click tab", "delete list (asks first)"),
     ("right-click todo", "delete todo (asks first)"),

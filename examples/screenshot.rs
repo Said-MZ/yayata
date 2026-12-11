@@ -21,6 +21,7 @@ fn sample_store() -> Store {
     let todo = |text: &str, done| Todo {
         text: text.into(),
         done,
+        ..Todo::default()
     };
     let list = |name: &str, items| List {
         name: name.into(),

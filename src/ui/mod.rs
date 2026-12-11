@@ -116,7 +116,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     // The viewport is measured first because the rows are drawn from it.
     let mut view = app.view;
     view.rows = list::rows_area(app, list_area);
-    view.clamp_offset(app.items_len() + 1);
+    view.clamp_offset(app.visible().len() + 1);
 
     let mut out = Out::default();
     tabs::draw(frame, app, tabs_area, &mut out);

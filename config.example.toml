@@ -22,7 +22,7 @@ theme = "tokyonight"
 
 [icons]
 preset = "nerd"       # nerd | unicode (no Nerd Font needed) | ascii (any terminal)
-# checked = ""  # override single icons: checked unchecked add delete edit handle list sep_left sep_right
+# checked = ""  # override single icons: checked unchecked add delete edit handle list sep_left sep_right expanded collapsed
 
 [layout]
 border = "rounded"    # rounded | plain | double | thick
@@ -48,6 +48,9 @@ padding = 1           # horizontal padding inside the todo list (0-4)
 # move_down   = ["J", "alt+down"]
 # move_list_left  = ["H", "alt+left"]
 # move_list_right = ["L", "alt+right"]
+# indent       = [">"]   # nest under the todo above
+# outdent      = ["<"]   # move out of its parent
+# fold         = ["z"]   # fold or unfold the children
 # next_list   = ["tab", "l", "right"]
 # prev_list   = ["backtab", "h", "left"]
 # new_list    = ["n"]

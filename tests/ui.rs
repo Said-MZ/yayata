@@ -21,7 +21,7 @@ struct H {
 fn todo(s: &str) -> Todo {
     Todo {
         text: s.into(),
-        done: false,
+        ..Todo::default()
     }
 }
 
@@ -1102,4 +1102,180 @@ fn releasing_a_tab_drag_off_the_tab_row_cancels_it() {
     assert!(h.screen().contains('┃'));
     h.mouse(MouseEventKind::Up(MouseButton::Left), end);
     assert_eq!(list_names(&h), ["Work", "Home", "Inbox"]);
+}
+
+fn tree_harness(spec: &[&str]) -> H {
+    let mut h = harness(&[]);
+    h.app.store.lists[0].items = spec
+        .iter()
+        .map(|s| {
+            let (text, depth) = s.split_once(':').unwrap();
+            Todo {
+                text: text.into(),
+                depth: depth.parse().unwrap(),
+                ..Todo::default()
+            }
+        })
+        .collect();
+    h.draw();
+    h
+}
+
+fn shape(h: &H) -> Vec<String> {
+    h.app.store.lists[0]
+        .items
+        .iter()
+        .map(|t| format!("{}:{}", t.text, t.depth))
+        .collect()
+}
+
+#[test]
+fn dragging_sideways_nests_and_outdents_with_a_visible_drop_target() {
+    let theme = Config::default().theme;
+    let mut h = tree_harness(&["a:0", "b:0", "c:0"]);
+    let from = h.at(Target::Handle(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        (from.0 + 2, from.1),
+    );
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:0"]);
+    assert!(
+        h.screen().contains("drop inside \"a\", last"),
+        "{}",
+        h.screen()
+    );
+    let buf = h.term.backend().buffer();
+    assert_eq!(buf[(from.0 + 8, from.1)].bg, theme.accent, "lifted row");
+    let parent = h.at(Target::Text(0));
+    let buf = h.term.backend().buffer();
+    assert!(
+        buf[parent]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED),
+        "the new parent is outlined"
+    );
+    h.mouse(MouseEventKind::Up(MouseButton::Left), from);
+    assert!(!h.screen().contains("drop inside"));
+
+    let from = h.at(Target::Handle(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        (from.0 - 4, from.1),
+    );
+    assert!(h.screen().contains("drop at top level, above \"c\""));
+    h.mouse(MouseEventKind::Up(MouseButton::Left), from);
+    assert_eq!(shape(&h), ["a:0", "b:0", "c:0"]);
+    h.key(KeyCode::Char('u'));
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:0"], "the outdent was one step");
+    h.key(KeyCode::Char('u'));
+    assert_eq!(shape(&h), ["a:0", "b:0", "c:0"], "so was the nest");
+}
+
+#[test]
+fn dragging_a_parent_up_and_down_carries_its_children() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:0", "d:0"]);
+    let (c, a) = (h.at(Target::Handle(2)), h.at(Target::Handle(0)));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), c);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), a);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), a);
+    assert_eq!(shape(&h), ["c:0", "a:0", "b:1", "d:0"]);
+
+    let a = h.at(Target::Handle(1));
+    let last = h.at(Target::Handle(3));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), a);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), last);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), last);
+    assert_eq!(shape(&h), ["c:0", "d:0", "a:0", "b:1"]);
+    assert_eq!(h.app.sel, 2);
+}
+
+#[test]
+fn chevron_and_z_fold_and_selection_moves_to_the_parent() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:1", "d:0"]);
+    h.app.sel = 2;
+    h.click(Target::Fold(0));
+    assert!(h.app.store.lists[0].items[0].collapsed);
+    assert_eq!(h.app.sel, 0, "the hidden todo selects its parent");
+    assert!(
+        h.screen().contains("a +2"),
+        "a folded todo counts what it hides"
+    );
+    assert!(!h.screen().contains(" b "));
+    h.key(KeyCode::Char('j'));
+    assert_eq!(h.app.sel, 3, "j skips hidden todos");
+    h.key(KeyCode::Char('k'));
+    h.key(KeyCode::Char('z'));
+    assert!(!h.app.store.lists[0].items[0].collapsed);
+    h.app.sel = 2;
+    h.key(KeyCode::Char('z')); // a child folds its parent
+    assert!(h.app.store.lists[0].items[0].collapsed);
+    assert_eq!(h.app.sel, 0);
+    h.key(KeyCode::Char('G'));
+    assert_eq!(h.app.sel, 3);
+    h.key(KeyCode::Char('g'));
+    assert_eq!(h.app.sel, 0);
+}
+
+#[test]
+fn indent_outdent_and_sibling_moves_by_key_are_saved() {
+    let path = tmp("nest").join("t.json");
+    let mut h = harness_saving(&["a", "b", "c"], path.clone());
+    let key = |h: &mut H, c, m| {
+        h.app.on_key(KeyEvent::new(KeyCode::Char(c), m));
+        h.draw();
+    };
+    h.key(KeyCode::Char('j'));
+    key(&mut h, '>', KeyModifiers::SHIFT);
+    assert_eq!(saved(&path).lists[0].items[1].depth, 1);
+    key(&mut h, '<', KeyModifiers::SHIFT);
+    assert_eq!(saved(&path).lists[0].items[1].depth, 0);
+    key(&mut h, 'K', KeyModifiers::SHIFT);
+    assert_eq!(h.texts(), ["b", "a", "c"]);
+    h.key(KeyCode::Char('j'));
+    h.key(KeyCode::Char('z')); // nothing to fold: no change
+    assert!(!saved(&path).lists[0].items[1].collapsed);
+}
+
+#[test]
+fn deleting_a_parent_deletes_its_children_and_undo_restores_them() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:1", "d:0"]);
+    h.click(Target::Del(0));
+    assert!(
+        h.screen().contains("Delete \"a\" and 2 nested?"),
+        "{}",
+        h.screen()
+    );
+    h.click(Target::ConfirmDelete);
+    assert_eq!(shape(&h), ["d:0"]);
+    assert!(h.screen().contains("and 2 nested"), "{}", h.screen());
+    h.key(KeyCode::Char('u'));
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:1", "d:0"]);
+}
+
+#[test]
+fn nested_rows_indent_and_stay_editable() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:2"]);
+    let xs: Vec<u16> = [0, 1, 2].map(|i| h.at(Target::Check(i)).0).into();
+    assert!(xs[0] < xs[1] && xs[1] < xs[2], "{xs:?}");
+    h.click(Target::EditBtn(2));
+    h.type_str("!");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.store.lists[0].items[2].text, "c!");
+}
+
+#[test]
+fn the_delete_prompt_sits_on_the_todos_row_when_a_fold_shifts_the_rows() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:0"]);
+    h.click(Target::Fold(0));
+    let row = h.at(Target::Del(2)).1;
+    h.click(Target::Del(2));
+    let line = h
+        .screen()
+        .lines()
+        .nth(usize::from(row))
+        .unwrap()
+        .to_string();
+    assert!(line.contains("Delete \"c\"?"), "{line}");
 }
