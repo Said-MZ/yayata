@@ -5,7 +5,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
 };
 use yayata::{
-    app::{App, Button, Target},
+    app::{App, Button, Pending, Target},
     config::Config,
     model::{List, Store, Todo},
     ui,
@@ -898,4 +898,40 @@ fn prompt_fits_the_narrowest_terminal() {
     assert!(h.screen().contains("Cancel"));
     h.click(Target::ConfirmDelete);
     assert_eq!(h.app.store.lists.len(), 1);
+}
+
+#[test]
+fn opening_the_prompt_cancels_a_held_drag() {
+    let mut h = harness(&["a", "b", "c"]);
+    let from = h.at(Target::Handle(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from); // mouse-up never arrives
+    let p = h.at(Target::Text(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert!(h.app.confirm.is_some());
+    assert!(!h.app.dragging());
+    let to = h.at(Target::Handle(2));
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), to);
+    h.app.tick();
+    assert_eq!(
+        h.texts(),
+        ["a", "b", "c"],
+        "nothing moves behind the prompt"
+    );
+}
+
+#[test]
+fn right_click_on_a_todo_while_naming_a_list_asks_about_that_todo() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::NewTab);
+    h.type_str("Home");
+    let p = h.at(Target::Text(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert_eq!(h.app.store.lists.len(), 3, "the new list is still created");
+    assert_eq!(h.app.list, 0, "the clicked list stays shown");
+    assert_eq!(h.app.confirm, Some(Pending::Todo(1)));
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.sel, 0, "cancel keeps the selection");
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    h.click(Target::ConfirmDelete);
+    assert_eq!(h.texts(), ["a"]);
 }

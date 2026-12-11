@@ -61,7 +61,12 @@ impl App {
             self.commit_edit();
             self.ask_delete_list(i);
         } else if let Some(i) = target.and_then(Target::row) {
+            let (list, sel, offset) = (self.list, self.sel, self.view.offset);
             self.commit_edit();
+            if self.list != list {
+                // naming a new list switched to it, but the click was on the old list's row
+                (self.list, self.sel, self.view.offset) = (list, sel, offset);
+            }
             self.ask_delete_todo(i);
         }
     }

@@ -368,6 +368,7 @@ impl App {
     /// Ask before deleting todo `i`; the prompt opens next to it.
     fn ask_delete_todo(&mut self, i: usize) {
         if i < self.items_len() {
+            self.drag = None; // a held drag must not reorder todos behind the prompt
             self.confirm = Some(Pending::Todo(i));
         }
     }
@@ -377,6 +378,7 @@ impl App {
         if self.store.lists.len() < 2 {
             self.flash("cannot delete the last list");
         } else if i < self.store.lists.len() {
+            self.drag = None;
             self.confirm = Some(Pending::List(i));
         }
     }
