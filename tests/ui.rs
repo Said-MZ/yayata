@@ -1137,7 +1137,7 @@ fn dragging_sideways_nests_and_outdents_with_a_visible_drop_target() {
     h.mouse(MouseEventKind::Down(MouseButton::Left), from);
     h.mouse(
         MouseEventKind::Drag(MouseButton::Left),
-        (from.0 + 2, from.1),
+        (from.0 + 4, from.1),
     );
     assert_eq!(shape(&h), ["a:0", "b:1", "c:0"]);
     assert!(
@@ -1171,6 +1171,127 @@ fn dragging_sideways_nests_and_outdents_with_a_visible_drop_target() {
     assert_eq!(shape(&h), ["a:0", "b:1", "c:0"], "the outdent was one step");
     h.key(KeyCode::Char('u'));
     assert_eq!(shape(&h), ["a:0", "b:0", "c:0"], "so was the nest");
+}
+
+fn drag(h: &mut H, from: (u16, u16), to: (u16, u16)) {
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), to);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), to);
+}
+
+#[test]
+fn a_click_or_a_wobble_never_moves_a_todo() {
+    let mut h = tree_harness(&["a:0", "b:0", "c:0"]);
+    let rev = h.app.store.rev();
+    let p = h.at(Target::Handle(1));
+    h.click(Target::Handle(1));
+    drag(&mut h, p, (p.0 + 3, p.1)); // inside the dead zone and on the same row
+    drag(&mut h, p, (p.0 - 3, p.1));
+    assert_eq!(shape(&h), ["a:0", "b:0", "c:0"]);
+    assert_eq!(h.app.store.rev(), rev, "nothing changed, nothing to save");
+    assert!(!h.app.store.can_undo());
+    drag(&mut h, p, (p.0 + 4, p.1)); // past it: one level
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:0"]);
+}
+
+#[test]
+fn a_todo_dragged_past_an_open_parent_keeps_its_level() {
+    let mut h = tree_harness(&["x:0", "a:0", "b:1", "c:1", "d:0"]);
+    let (top, parent) = (h.at(Target::Handle(0)), h.at(Target::Handle(1)));
+    drag(&mut h, top, parent);
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:1", "x:0", "d:0"]);
+    h.key(KeyCode::Char('u'));
+    // pulled sideways while over the parent: that asks to nest
+    drag(&mut h, top, (parent.0 + 4, parent.1));
+    assert_eq!(shape(&h), ["a:0", "x:1", "b:1", "c:1", "d:0"]);
+    h.key(KeyCode::Char('u'));
+    // upward: d over c lands above a, not between the children
+    let (last, child) = (h.at(Target::Handle(4)), h.at(Target::Handle(3)));
+    drag(&mut h, last, child);
+    assert_eq!(shape(&h), ["x:0", "d:0", "a:0", "b:1", "c:1"]);
+}
+
+#[test]
+fn folded_parents_drag_whole_and_accept_drops() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:0", "d:0"]);
+    h.click(Target::Fold(0));
+    let (a, d) = (h.at(Target::Handle(0)), h.at(Target::Handle(3)));
+    drag(&mut h, a, d);
+    assert_eq!(shape(&h), ["c:0", "d:0", "a:0", "b:1"]);
+    assert!(h.app.store.lists[0].items[2].collapsed, "stays folded");
+
+    let mut h = tree_harness(&["x:0", "a:0", "b:1", "c:0"]);
+    h.app.sel = 1;
+    h.click(Target::Fold(1));
+    let (x, a) = (h.at(Target::Handle(0)), h.at(Target::Handle(1)));
+    drag(&mut h, x, (a.0 + 4, a.1));
+    assert_eq!(shape(&h), ["a:0", "b:1", "x:1", "c:0"]);
+    assert!(!h.app.store.lists[0].items[0].collapsed, "opens to show it");
+}
+
+#[test]
+fn a_parent_dragged_over_its_own_child_stays_put() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:0"]);
+    let (a, b) = (h.at(Target::Handle(0)), h.at(Target::Handle(1)));
+    drag(&mut h, a, b);
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:0"]);
+    assert!(!h.app.store.can_undo());
+}
+
+#[test]
+fn a_key_cancels_a_todo_drag_and_puts_it_back() {
+    let mut h = tree_harness(&["a:0", "b:0", "c:0"]);
+    let (a, c) = (h.at(Target::Handle(0)), h.at(Target::Handle(2)));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), a);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), c);
+    assert_eq!(shape(&h), ["b:0", "c:0", "a:0"]);
+    h.key(KeyCode::Esc);
+    assert_eq!(shape(&h), ["a:0", "b:0", "c:0"]);
+    assert_eq!(h.app.sel, 0);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), c);
+    assert_eq!(shape(&h), ["a:0", "b:0", "c:0"]);
+}
+
+#[test]
+fn fold_is_undoable() {
+    let mut h = tree_harness(&["a:0", "b:1"]);
+    h.click(Target::Fold(0));
+    assert!(h.app.store.lists[0].items[0].collapsed);
+    h.key(KeyCode::Char('u'));
+    assert!(!h.app.store.lists[0].items[0].collapsed);
+}
+
+#[test]
+fn nested_drag_autoscrolls_and_carries_children() {
+    let mut spec = vec!["p:0".to_string(), "q:1".into()];
+    spec.extend((0..40).map(|i| format!("i{i}:0")));
+    let refs: Vec<&str> = spec.iter().map(String::as_str).collect();
+    let mut h = tree_harness(&refs);
+    let from = h.at(Target::Handle(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    let below = h.app.view.rows.bottom() + 1;
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0, below));
+    h.app.tick();
+    h.app.tick();
+    assert!(h.app.view.offset > 0, "scrolled while dragging a parent");
+    h.mouse(MouseEventKind::Up(MouseButton::Left), (from.0, below));
+    let s = shape(&h);
+    let p = s.iter().position(|t| t == "p:0").unwrap();
+    assert_eq!(s[p + 1], "q:1", "the child came along");
+}
+
+#[test]
+fn shift_j_and_k_move_a_parent_with_its_children() {
+    let mut h = tree_harness(&["a:0", "b:1", "c:0", "d:0"]);
+    let shift = |h: &mut H, c| {
+        h.app
+            .on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT));
+        h.draw();
+    };
+    shift(&mut h, 'J');
+    assert_eq!(shape(&h), ["c:0", "a:0", "b:1", "d:0"]);
+    shift(&mut h, 'K');
+    assert_eq!(shape(&h), ["a:0", "b:1", "c:0", "d:0"]);
 }
 
 #[test]

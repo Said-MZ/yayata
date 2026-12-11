@@ -116,6 +116,9 @@ pub struct Feedback {
 /// Screen columns per nesting level; dragging sideways by this much nests or outdents.
 pub const INDENT: u16 = 2;
 
+/// Columns of sideways travel before the depth changes at all, so a wobble never re-nests.
+const DEAD_ZONE: u16 = 2;
+
 /// An active mouse drag that moves a todo (and its children) up, down, in or out.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
@@ -126,6 +129,8 @@ struct Drag {
     col: u16,
     start_col: u16,
     start_depth: usize,
+    /// Where the todo was when picked up, so a cancel can put the selection back.
+    origin: usize,
 }
 
 /// A tab being dragged. The list moves only on release, so the user can still cancel.
@@ -307,8 +312,8 @@ impl App {
 
     /// Screen row of a todo (rows count only the todos on screen).
     #[must_use]
-    pub fn row_of(&self, todo: usize) -> usize {
-        self.visible().iter().position(|&i| i == todo).unwrap_or(0)
+    pub fn row_of(&self, todo: usize) -> Option<usize> {
+        self.visible().iter().position(|&i| i == todo)
     }
 
     /// What dropping the dragged todo now would do, for the status line.
@@ -334,7 +339,9 @@ impl App {
         if let Some(&shown) = self.visible().iter().rev().find(|&&i| i <= self.sel) {
             self.sel = shown;
         }
-        self.view.show_row(self.row_of(self.sel));
+        if let Some(row) = self.row_of(self.sel) {
+            self.view.show_row(row);
+        }
     }
 
     /// Save after a change. A failure stays flagged and is retried on the next event.
@@ -396,7 +403,9 @@ impl App {
                 .add(list, text)
                 .inspect(|&i| {
                     self.sel = i;
-                    self.view.show_row(self.row_of(i) + 1); // keep the add row visible below it
+                    if let Some(row) = self.row_of(i) {
+                        self.view.show_row(row + 1); // keep the add row visible below it
+                    }
                 })
                 .is_some(),
             EditKind::Todo(_) if text.trim().is_empty() => {

@@ -33,8 +33,8 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 | Click `+ Add todo` (or the Add button) | Add. Enter adds and keeps the box open. Esc stops. |
 | Double-click the text, or click the pencil | Edit inline. Enter or a click elsewhere saves. Esc cancels. |
 | Click the cross, or right-click a todo | Ask to delete (with its children) (the prompt keys are fixed to Enter and Esc, not the key map). Click Delete or press Enter to confirm; click Cancel, click elsewhere or press Esc to keep it. Undo with `u` or the Undo button. |
-| Drag the handle or the text | Reorder (one undo step). Drag sideways too: right nests under the todo above, left moves out of the parent. Children travel with their parent. The lifted row turns solid, the new parent is outlined, and the status line says where it lands. |
-| Click the chevron | Fold or unfold a todo's children |
+| Drag the handle or the text | Reorder (one undo step). Drag sideways too (a few columns, so a wobble does nothing): right nests under the todo above, left moves out of the parent. A todo dragged past an open parent stays at its own level; pull it sideways to nest it. Any key cancels a drag. Children travel with their parent. The lifted row turns solid, the new parent is outlined, and the status line says where it lands. |
+| Click the chevron | Fold or unfold a todo's children (undo reverts it) |
 | Mouse wheel | Scroll. Over the tabs it switches list. |
 | Click a tab, `+` tab | Switch list, new list |
 | Drag a tab | Reorder lists. A bar between tabs shows where it lands. Release to drop. Releasing off the tab row, or any key, cancels. |

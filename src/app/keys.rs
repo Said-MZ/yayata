@@ -6,7 +6,12 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
         self.next_event();
-        self.drag = None; // a lost mouse-up must not leave a drag stuck
+        // any key ends a drag (a lost mouse-up must not leave one stuck) and puts a moved todo back
+        if let Some(drag) = self.drag.take().filter(|d| d.moved) {
+            self.store.undo();
+            self.sel = drag.origin;
+            self.clamp();
+        }
         self.tab_drag = None; // any key also cancels a tab drag
         if self.confirm.is_some() {
             self.confirm_key(key);

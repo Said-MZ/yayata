@@ -39,12 +39,18 @@ impl List {
         }
     }
 
-    /// Repair depths so no todo is nested deeper than one below the todo before it.
+    /// Repair depths so no todo is nested deeper than one below the todo before it, and
+    /// drop the fold flag from todos with no children (nothing could clear it later).
     fn normalize(&mut self) {
         let mut max = 0;
         for todo in &mut self.items {
             todo.depth = todo.depth.min(max);
             max = todo.depth + 1;
+        }
+        for i in 0..self.items.len() {
+            if !self.has_children(i) {
+                self.items[i].collapsed = false;
+            }
         }
     }
 
@@ -106,6 +112,27 @@ impl List {
             Some(after - (end - from))
         }
     }
+
+    /// Slide `gap` (a position in the list without the subtree at `from`) past todos nested
+    /// deeper than `depth`, so a todo dragged across an open parent passes by at its own
+    /// level instead of being pushed in. Slides back when moving `up`, forward otherwise.
+    #[must_use]
+    pub fn pass_by(&self, from: usize, mut gap: usize, depth: usize, up: bool) -> usize {
+        let len = self.subtree_end(from) - from;
+        let rest = self.items.len() - len;
+        let original = |k: usize| if k < from { k } else { k + len };
+        let deeper = |k: usize| self.items[original(k)].depth > depth;
+        if up {
+            while gap < rest && gap > 0 && deeper(gap) {
+                gap -= 1;
+            }
+        } else {
+            while gap < rest && deeper(gap) {
+                gap += 1;
+            }
+        }
+        gap
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -117,6 +144,13 @@ pub enum StoreError {
         path: PathBuf,
         source: serde_json::Error,
     },
+}
+
+/// Whether a move starts a new undo step or joins the one a drag already opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undo {
+    New,
+    Join,
 }
 
 const UNDO_LIMIT: usize = 200;
@@ -282,11 +316,6 @@ impl Store {
         self.history.record(&self.lists);
     }
 
-    /// Start an undo step that several unrecorded changes (a drag) then share.
-    pub fn begin_group(&mut self) {
-        self.snapshot();
-    }
-
     /// Returns the new item index, or None for blank text / bad list.
     pub fn add(&mut self, list: usize, text: &str) -> Option<usize> {
         let text = text.trim();
@@ -329,36 +358,29 @@ impl Store {
     pub fn delete(&mut self, list: usize, i: usize) -> Option<Todo> {
         self.item(list, i)?;
         self.snapshot();
-        let items = &mut self.lists[list];
-        let end = items.subtree_end(i);
-        items.items.drain(i..end).next()
+        let list = &mut self.lists[list];
+        let end = list.subtree_end(i);
+        let removed = list.items.drain(i..end).next();
+        list.normalize(); // the parent may have lost its last child
+        removed
     }
 
     /// Move the todo at `from` with its children so it starts at index `gap` of the list
     /// without them, nested at `depth` (clamped to what its new neighbours allow). Opens
-    /// the new parent. One undo step; returns the new index, or None when nothing changes.
+    /// the new parent. Returns the new index, or None when nothing changes.
     pub fn move_subtree(
         &mut self,
         list: usize,
         from: usize,
         gap: usize,
         depth: usize,
+        undo: Undo,
     ) -> Option<usize> {
         let (end, depth) = self.plan_move(list, from, gap, depth)?;
-        self.snapshot();
-        Some(self.relocate(list, (from, end), gap, depth))
-    }
-
-    /// Like `move_subtree`, but joins the undo step opened by `begin_group`.
-    pub fn move_subtree_in_group(
-        &mut self,
-        list: usize,
-        from: usize,
-        gap: usize,
-        depth: usize,
-    ) -> Option<usize> {
-        let (end, depth) = self.plan_move(list, from, gap, depth)?;
-        self.history.rev += 1;
+        match undo {
+            Undo::New => self.snapshot(),
+            Undo::Join => self.history.rev += 1,
+        }
         Some(self.relocate(list, (from, end), gap, depth))
     }
 
@@ -418,13 +440,15 @@ impl Store {
         if let Some(parent) = todos[..gap].iter_mut().rev().find(|t| t.depth < depth) {
             parent.collapsed = false; // the todo must not vanish into a folded parent
         }
+        self.lists[list].normalize(); // the old parent may have lost its last child
         gap
     }
 
     /// Nest the todo (with its children) under the todo before it, if that is a sibling.
     pub fn indent(&mut self, list: usize, i: usize) -> bool {
         let depth = self.item(list, i).map_or(0, |t| t.depth);
-        self.move_subtree(list, i, i, depth + 1).is_some()
+        self.move_subtree(list, i, i, depth + 1, Undo::New)
+            .is_some()
     }
 
     /// Move the todo out of its parent, to just after the parent's subtree.
@@ -433,7 +457,7 @@ impl Store {
         let depth = todos.items.get(i)?.depth;
         let parent = todos.parent(i)?;
         let gap = todos.subtree_end(parent) - (todos.subtree_end(i) - i);
-        self.move_subtree(list, i, gap, depth - 1)
+        self.move_subtree(list, i, gap, depth - 1, Undo::New)
     }
 
     /// Swap the todo with its previous (`up`) or next sibling, keeping its level.
@@ -448,19 +472,21 @@ impl Store {
             todos.items.get(end).filter(|t| t.depth == depth)?;
             todos.subtree_end(end) - (end - i)
         };
-        self.move_subtree(list, i, gap, depth)
+        self.move_subtree(list, i, gap, depth, Undo::New)
     }
 
-    /// Fold or unfold the children of todo `i`. Not an undo step, but it is saved.
+    /// Fold or unfold the children of todo `i`. An undo step, so undo never mixes fold states.
     pub fn toggle_fold(&mut self, list: usize, i: usize) -> bool {
-        let Some(todos) = self.lists.get_mut(list) else {
-            return false;
-        };
-        if i >= todos.items.len() || !todos.has_children(i) {
+        if !self
+            .lists
+            .get(list)
+            .is_some_and(|l| i < l.items.len() && l.has_children(i))
+        {
             return false;
         }
-        todos.items[i].collapsed = !todos.items[i].collapsed;
-        self.history.rev += 1;
+        self.snapshot();
+        let todo = &mut self.lists[list].items[i];
+        todo.collapsed = !todo.collapsed;
         true
     }
 
@@ -563,11 +589,15 @@ mod tests {
     #[test]
     fn move_subtree_reorders_flat_todos() {
         let mut s = store();
-        assert_eq!(s.move_subtree(0, 0, 2, 0), Some(2));
+        assert_eq!(s.move_subtree(0, 0, 2, 0, Undo::New), Some(2));
         assert_eq!(texts(&s), ["two", "three", "one"]);
-        assert_eq!(s.move_subtree(0, 1, 1, 0), None, "same place is no change");
-        assert_eq!(s.move_subtree(0, 0, 7, 0), None);
-        assert_eq!(s.move_subtree(0, 7, 0, 0), None);
+        assert_eq!(
+            s.move_subtree(0, 1, 1, 0, Undo::New),
+            None,
+            "same place is no change"
+        );
+        assert_eq!(s.move_subtree(0, 0, 7, 0, Undo::New), None);
+        assert_eq!(s.move_subtree(0, 7, 0, 0, Undo::New), None);
     }
 
     #[test]
@@ -591,9 +621,8 @@ mod tests {
     fn drag_is_one_undo_step() {
         let mut s = store();
         let before = s.history.undo.len();
-        s.begin_group();
-        s.move_subtree_in_group(0, 0, 1, 0);
-        s.move_subtree_in_group(0, 1, 2, 0);
+        s.move_subtree(0, 0, 1, 0, Undo::New);
+        s.move_subtree(0, 1, 2, 0, Undo::Join);
         assert_eq!(s.history.undo.len(), before + 1);
         s.undo();
         assert_eq!(texts(&s), ["one", "two", "three"]);
@@ -688,7 +717,7 @@ mod tests {
         assert!(!s.rename_list(9, "Z"));
         assert!(!s.delete_list(9));
         assert_eq!(s.delete(0, 9), None);
-        assert_eq!(s.move_subtree_in_group(0, 0, 0, 0), None);
+        assert_eq!(s.move_subtree(0, 0, 0, 0, Undo::Join), None);
         assert_eq!(s.counts(9), (0, 0));
         assert_eq!(s.item(9, 0), None);
         assert_eq!(s.lists, before);
@@ -779,10 +808,10 @@ mod tests {
     fn moving_a_parent_takes_its_children_and_drops_clamp_the_depth() {
         let mut s = tree(&["a:0", "b:1", "c:0", "d:0"]);
         // a (with b) goes after d; depth 3 is clamped to what d allows (1 at most)
-        assert_eq!(s.move_subtree(0, 0, 2, 3), Some(2));
+        assert_eq!(s.move_subtree(0, 0, 2, 3, Undo::New), Some(2));
         assert_eq!(shape(&s), ["c:0", "d:0", "a:1", "b:2"]);
         // a cannot sit at the top under nothing
-        assert_eq!(s.move_subtree(0, 2, 0, 5), Some(0));
+        assert_eq!(s.move_subtree(0, 2, 0, 5, Undo::New), Some(0));
         assert_eq!(shape(&s), ["a:0", "b:1", "c:0", "d:0"]);
     }
 
@@ -791,7 +820,7 @@ mod tests {
         let mut s = tree(&["a:0", "b:1", "c:0"]);
         assert!(s.toggle_fold(0, 0));
         assert!(s.lists[0].items[0].collapsed);
-        assert_eq!(s.move_subtree(0, 2, 2, 1), Some(2));
+        assert_eq!(s.move_subtree(0, 2, 2, 1, Undo::New), Some(2));
         assert!(!s.lists[0].items[0].collapsed);
         assert_eq!(shape(&s), ["a:0", "b:1", "c:1"]);
     }
@@ -860,6 +889,12 @@ mod tests {
                 .iter()
                 .all(|t| t.depth == 0 && !t.collapsed)
         );
+        let kept: Vec<_> = s.lists[0]
+            .items
+            .iter()
+            .map(|t| (&*t.text, t.done))
+            .collect();
+        assert_eq!(kept, [("x", true), ("y", false)]);
         s.save(&p).unwrap();
         let again: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
@@ -871,5 +906,57 @@ mod tests {
         fs::write(&p, skewed).unwrap();
         assert_eq!(shape(&Store::load(&p).unwrap()), ["x:0", "y:1"]);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fold_is_an_undo_step_and_clears_redo() {
+        let mut s = tree(&["a:0", "b:1"]);
+        s.toggle(0, 1);
+        s.undo();
+        assert!(s.can_redo());
+        assert!(s.toggle_fold(0, 0));
+        assert!(s.lists[0].items[0].collapsed);
+        assert!(!s.can_redo(), "a fold is a new edit");
+        s.toggle(0, 1); // a later edit...
+        s.undo(); // ...undone
+        assert!(s.lists[0].items[0].collapsed, "keeps the fold");
+        s.undo();
+        assert!(!s.lists[0].items[0].collapsed, "undoes the fold");
+        assert!(!s.toggle_fold(0, 1), "a todo with no children cannot fold");
+    }
+
+    #[test]
+    fn a_parent_that_loses_its_last_child_unfolds() {
+        let mut s = tree(&["a:0", "b:1"]);
+        s.toggle_fold(0, 0);
+        s.delete(0, 1);
+        assert!(!s.lists[0].items[0].collapsed, "after delete");
+
+        let mut s = tree(&["a:0", "b:1", "c:0"]);
+        s.toggle_fold(0, 0);
+        s.move_subtree(0, 1, 2, 0, Undo::New); // b leaves a for the end
+        assert!(!s.lists[0].items[0].collapsed, "after move");
+
+        let mut s = tree(&["a:0", "b:1"]);
+        s.lists[0].items[0].collapsed = true;
+        s.lists[0].items.remove(1); // a stale flag from a file edited by hand
+        let s = Store::new(s.lists);
+        assert!(!s.lists[0].items[0].collapsed, "after load");
+    }
+
+    #[test]
+    fn pass_by_slides_the_gap_over_an_open_parent() {
+        let s = tree(&["x:0", "a:0", "b:1", "c:1", "d:0"]);
+        let l = &s.lists[0];
+        // x dragged down onto a: first-child slot (1) slides after a's children (3)
+        assert_eq!(l.pass_by(0, 1, 0, false), 3);
+        assert_eq!(
+            l.pass_by(0, 1, 1, false),
+            1,
+            "nesting asked for: stays inside"
+        );
+        // d dragged up onto c: gap before c (2) slides back to before a (1)
+        assert_eq!(l.pass_by(4, 3, 0, true), 1);
+        assert_eq!(l.pass_by(4, 0, 0, true), 0);
     }
 }

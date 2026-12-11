@@ -1,5 +1,6 @@
 //! Mouse handling: click, double-click, drag-to-reorder (todos and tabs), wheel.
-use super::{App, Drag, EditKind, INDENT, TabDrag, Target};
+use super::{App, DEAD_ZONE, Drag, EditKind, INDENT, TabDrag, Target};
+use crate::model::Undo;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::{Duration, Instant};
 
@@ -154,6 +155,7 @@ impl App {
                     col: column,
                     start_col: column,
                     start_depth: self.store.item(self.list, i).map_or(0, |t| t.depth),
+                    origin: i,
                 });
             }
             Target::EditBtn(i) => {
@@ -227,24 +229,25 @@ impl App {
         let over = rows[self.view.row_at(y).min(rows.len() - 1)];
         let list = &self.store.lists[self.list];
         let gap = list.gap_near(self.sel, over).unwrap_or(self.sel);
-        let steps = usize::from(col.abs_diff(start_col) / INDENT);
+        // sideways travel inside the dead zone is a wobble, not a request to re-nest
+        let steps = usize::from(col.abs_diff(start_col).saturating_sub(DEAD_ZONE) / INDENT);
         let depth = if col >= start_col {
             start_depth + steps
         } else {
             start_depth.saturating_sub(steps)
         };
-        if self.store.can_move_subtree(self.list, self.sel, gap, depth) {
-            if let Some(drag) = self.drag.as_mut()
-                && !drag.moved
-            {
-                self.store.begin_group(); // the whole drag is one undo step
+        let gap = list.pass_by(self.sel, gap, depth, over < self.sel);
+        let undo = match self.drag {
+            Some(Drag { moved: true, .. }) => Undo::Join, // the whole drag is one undo step
+            _ => Undo::New,
+        };
+        if let Some(to) = self
+            .store
+            .move_subtree(self.list, self.sel, gap, depth, undo)
+        {
+            self.sel = to;
+            if let Some(drag) = self.drag.as_mut() {
                 drag.moved = true;
-            }
-            if let Some(to) = self
-                .store
-                .move_subtree_in_group(self.list, self.sel, gap, depth)
-            {
-                self.sel = to;
             }
         }
     }
