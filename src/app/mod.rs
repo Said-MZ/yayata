@@ -16,7 +16,7 @@ use ratatui::{
     layout::Rect,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -25,6 +25,12 @@ use std::{
 pub enum Pending {
     Todo(usize),
     List(usize),
+}
+
+/// What an open delete prompt is about, by identity, to survive a reload.
+enum Ask {
+    Todo(u64),
+    List(String),
 }
 
 const FLASH_TIME: Duration = Duration::from_secs(5);
@@ -161,8 +167,9 @@ struct Saver {
 }
 
 impl Saver {
-    fn new(path: Option<PathBuf>, rev: u64) -> Self {
-        let seen = path.as_deref().and_then(model::stamp);
+    /// `loaded` is the stamp taken before the store was read (see `Store::loaded_stamp`).
+    fn new(path: Option<PathBuf>, rev: u64, loaded: Option<Stamp>) -> Self {
+        let seen = loaded.or_else(|| path.as_deref().and_then(model::stamp));
         Saver {
             path,
             saved_rev: rev,
@@ -221,7 +228,7 @@ impl App {
     #[must_use]
     pub fn new(store: Store, cfg: Config, data_path: Option<PathBuf>) -> Self {
         let mut app = App {
-            saver: Saver::new(data_path, store.rev()),
+            saver: Saver::new(data_path, store.rev(), store.loaded_stamp()),
             store,
             list: 0,
             sel: 0,
@@ -321,22 +328,56 @@ impl App {
             self.saver.seen = None; // deleted: the next save writes it afresh
             return;
         }
-        match Store::load(&path) {
-            Ok(store) => {
-                let dropped = self.saver.is_dirty(&self.store);
-                self.store = store;
-                self.saver.saved_rev = self.store.rev();
-                self.saver.seen = now;
-                self.clamp();
-                self.flash(if dropped {
-                    "reloaded (your unsaved change was dropped)"
-                } else {
-                    "reloaded: file changed elsewhere"
-                });
-            }
+        self.reload(&path, now);
+    }
+
+    /// Replace the store with the file's content. The selection, the open delete prompt and
+    /// the active list follow their todo or list by identity, not by position; a prompt whose
+    /// target is gone is cancelled.
+    fn reload(&mut self, path: &Path, now: Option<Stamp>) {
+        let store = match Store::load(path) {
+            Ok(store) => store,
             // keep `seen` as it was: saves stay refused instead of overwriting the bad file
-            Err(e) => self.flash(format!("cannot reload: {e}")),
+            Err(e) => return self.flash(format!("cannot reload: {e}")),
+        };
+        let id_at = |app: &App, i| app.store.item(app.list, i).map(|t| t.id);
+        let (sel_id, list_name) = (
+            id_at(self, self.sel),
+            self.store.lists[self.list].name.clone(),
+        );
+        let asked = match self.confirm {
+            Some(Pending::Todo(i)) => id_at(self, i).map(Ask::Todo),
+            Some(Pending::List(i)) => self.store.lists.get(i).map(|l| Ask::List(l.name.clone())),
+            None => None,
+        };
+        let dropped = self.saver.is_dirty(&self.store);
+        self.store = store;
+        self.saver.saved_rev = self.store.rev();
+        self.saver.seen = now;
+        if let Some(i) = self.store.lists.iter().position(|l| l.name == list_name) {
+            self.list = i;
         }
+        let here = |app: &App, id| app.store.locate(id).filter(|&(l, _)| l == app.list);
+        if let Some((_, i)) = sel_id.and_then(|id| here(self, id)) {
+            self.sel = i;
+        }
+        let cancelled = self.confirm.is_some();
+        self.confirm = match asked {
+            Some(Ask::Todo(id)) => here(self, id).map(|(_, i)| Pending::Todo(i)),
+            Some(Ask::List(name)) => self
+                .store
+                .lists
+                .iter()
+                .position(|l| l.name == name)
+                .map(Pending::List),
+            None => None,
+        };
+        self.clamp();
+        self.flash(match (dropped, cancelled && self.confirm.is_none()) {
+            (_, true) => "reloaded: that todo changed, nothing deleted",
+            (true, _) => "reloaded (your unsaved change was dropped)",
+            _ => "reloaded: file changed elsewhere",
+        });
     }
 
     /// Bracketed paste: insert into the open edit, newlines become spaces.
@@ -447,7 +488,10 @@ impl App {
 
     /// Apply and close the open edit. Returns its kind when it changed something.
     fn commit_edit(&mut self) -> Option<EditKind> {
-        let edit = self.edit.take()?;
+        let mut edit = self.edit.take()?;
+        if !self.rebase_edit(&mut edit) {
+            return None;
+        }
         let (list, text) = (self.list, edit.text());
         let applied = match edit.kind {
             EditKind::NewTodo => self
@@ -473,6 +517,48 @@ impl App {
             EditKind::RenameList(i) => self.store.rename_list(i, text),
         };
         applied.then_some(edit.kind)
+    }
+
+    /// The file changed elsewhere while the edit was open: reload it and point the edit at
+    /// its todo or list by identity, so the typed text is applied, not lost. False (with the
+    /// text in the status line) when the target is gone.
+    fn rebase_edit(&mut self, edit: &mut Edit) -> bool {
+        let Some(path) = self.saver.path.clone() else {
+            return true;
+        };
+        let now = model::stamp(&path);
+        if now == self.saver.seen || now.is_none() {
+            return true;
+        }
+        let todo = match edit.kind {
+            EditKind::Todo(i) => self.store.item(self.list, i).map(|t| t.id),
+            _ => None,
+        };
+        let renamed = match edit.kind {
+            EditKind::RenameList(i) => self.store.lists.get(i).map(|l| l.name.clone()),
+            _ => None,
+        };
+        self.reload(&path, now);
+        let target = match (edit.kind, todo, renamed) {
+            (EditKind::Todo(_), Some(id), _) => self.store.locate(id).map(|(l, i)| {
+                self.list = l;
+                EditKind::Todo(i)
+            }),
+            (EditKind::RenameList(_), _, Some(name)) => {
+                let at = self.store.lists.iter().position(|l| l.name == name);
+                at.map(EditKind::RenameList)
+            }
+            (EditKind::Todo(_) | EditKind::RenameList(_), ..) => None,
+            (kind, ..) => Some(kind),
+        };
+        match target {
+            Some(kind) => edit.kind = kind,
+            None => self.flash(format!(
+                "changed elsewhere, edit not applied: {}",
+                edit.text()
+            )),
+        }
+        target.is_some()
     }
 
     /// Enter: commit, and after a new todo reopen the box for fast entry.
@@ -622,7 +708,7 @@ mod tests {
         let path = dir.join("t.json");
         let mut store = Store::sample();
         store.save(&path).unwrap();
-        let mut saver = Saver::new(Some(path.clone()), store.rev());
+        let mut saver = Saver::new(Some(path.clone()), store.rev(), None);
         store.toggle(0, 0);
         Store::update(&path, |other| {
             Ok::<_, StoreError>(other.add(0, "from the cli"))

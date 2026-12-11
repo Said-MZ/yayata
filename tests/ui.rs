@@ -1433,7 +1433,7 @@ fn the_app_reloads_when_another_process_changes_the_file() {
 }
 
 #[test]
-fn reload_waits_for_an_open_edit_and_a_pending_change_is_dropped_not_merged() {
+fn an_edit_open_while_another_process_writes_is_merged_not_lost() {
     let (mut h, path) = started_with_a_file("reload-edit");
     h.click(Target::AddRow);
     h.type_str("mine");
@@ -1441,18 +1441,134 @@ fn reload_waits_for_an_open_edit_and_a_pending_change_is_dropped_not_merged() {
     h.app.tick();
     assert!(h.app.edit.is_some(), "typing is not interrupted");
     assert_eq!(h.texts(), ["a"]);
-    h.key(KeyCode::Enter); // save is refused: the file changed
-    assert!(h.screen().contains("changed on disk"), "{}", h.screen());
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["a", "theirs", "mine"], "both survive");
+    let on_disk: Vec<_> = saved(&path).lists[0]
+        .items
+        .iter()
+        .map(|t| t.text.clone())
+        .collect();
+    assert_eq!(on_disk, ["a", "theirs", "mine"]);
+}
+
+#[test]
+fn an_edit_of_a_todo_follows_it_when_the_file_changes_underneath() {
+    let (mut h, path) = started_with_a_file("reload-edit2");
+    h.app.store.add(0, "b");
+    h.draw();
+    h.click(Target::Check(1)); // saves b
+    h.click(Target::EditBtn(1));
+    h.type_str("!");
+    Store::update(&path, |s| {
+        s.add(0, "z");
+        s.move_subtree(0, 2, 0, 0, yayata::model::Undo::New); // z to the front: b is now at 2
+        Ok::<_, yayata::model::StoreError>(())
+    })
+    .unwrap();
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["z", "a", "b!"]);
+    assert_eq!(saved(&path).lists[0].items[2].text, "b!");
+}
+
+#[test]
+fn an_edit_of_a_todo_deleted_elsewhere_is_refused_with_its_text_shown() {
+    let (mut h, path) = started_with_a_file("reload-edit3");
+    h.click(Target::EditBtn(0));
+    h.type_str("typed");
+    Store::update(&path, |s| {
+        s.delete(0, 0);
+        Ok::<_, yayata::model::StoreError>(())
+    })
+    .unwrap();
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), Vec::<String>::new());
+    assert!(h.screen().contains("atyped"), "{}", h.screen());
+}
+
+fn three_saved(name: &str) -> (H, std::path::PathBuf) {
+    let path = tmp(name).join("t.json");
+    let mut h = harness_saving(&["a", "b", "c"], path.clone());
+    h.click(Target::Check(0));
+    h.click(Target::Check(0)); // two saves create the file
+    (h, path)
+}
+
+#[test]
+fn a_reload_during_the_delete_prompt_still_deletes_the_todo_that_was_asked_about() {
+    let (mut h, path) = three_saved("reload-confirm");
+    h.click(Target::Del(1)); // asks about b
+    Store::update(&path, |s| {
+        s.add(0, "z");
+        s.move_subtree(0, 3, 0, 0, yayata::model::Undo::New); // z first: b moves to index 2
+        Ok::<_, yayata::model::StoreError>(())
+    })
+    .unwrap();
+    h.app.tick();
     assert_eq!(
-        saved(&path).lists[0].items.len(),
-        2,
-        "their todo is still in the file"
+        h.app.confirm,
+        Some(Pending::Todo(2)),
+        "the prompt follows b"
     );
-    h.key(KeyCode::Esc);
+    h.click(Target::ConfirmDelete);
+    assert_eq!(h.texts(), ["z", "a", "c"]);
+}
+
+#[test]
+fn a_prompt_for_a_todo_deleted_elsewhere_is_cancelled() {
+    let (mut h, path) = three_saved("reload-confirm2");
+    h.click(Target::Del(1));
+    Store::update(&path, |s| {
+        s.delete(0, 1);
+        Ok::<_, yayata::model::StoreError>(())
+    })
+    .unwrap();
     h.app.tick();
     h.draw();
-    assert_eq!(h.texts(), ["a", "theirs"]);
-    assert!(h.screen().contains("dropped"), "{}", h.screen());
+    assert_eq!(h.app.confirm, None);
+    assert!(h.screen().contains("nothing deleted"), "{}", h.screen());
+    assert_eq!(h.texts(), ["a", "c"]);
+}
+
+#[test]
+fn a_list_prompt_follows_its_list_and_the_selection_follows_its_todo() {
+    let (mut h, path) = three_saved("reload-confirm3");
+    h.app.sel = 2; // c
+    h.click(Target::Tab(1)); // Work
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    assert_eq!(h.app.confirm, Some(Pending::List(1)));
+    Store::update(&path, |s| {
+        s.add_list("New");
+        s.move_list(2, 0); // Work is now second to last... at index 2
+        Ok::<_, yayata::model::StoreError>(())
+    })
+    .unwrap();
+    h.app.tick();
+    assert_eq!(h.app.confirm, Some(Pending::List(2)));
+    assert_eq!(h.app.store.lists[h.app.list].name, "Work");
+    h.key(KeyCode::Esc);
+    h.click(Target::Tab(1)); // Inbox, now second
+    assert_eq!(h.app.sel, 0);
+}
+
+#[test]
+fn a_write_between_the_load_and_the_app_start_is_noticed() {
+    let path = tmp("startup-race").join("t.json");
+    Store::new(vec![List {
+        name: "Inbox".into(),
+        items: vec![todo("a")],
+    }])
+    .save(&path)
+    .unwrap();
+    let store = Store::load(&path).unwrap();
+    cli_adds(&path, "late"); // after the read, before the app exists
+    let mut app = App::new(store, Config::default(), Some(path.clone()));
+    app.tick();
+    assert_eq!(
+        app.store.lists[0].items.len(),
+        2,
+        "reloaded, not overwritten"
+    );
 }
 
 #[test]

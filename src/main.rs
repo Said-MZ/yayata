@@ -59,8 +59,8 @@ impl Drop for TerminalGuard {
     }
 }
 
-/// Run the terminal UI. The terminal guard drops when this returns, before the caller prints anything.
-fn run_tui_app(app: &mut App) -> Result<()> {
+/// Run the UI. The terminal guard drops when this returns, before the caller prints anything.
+fn run_tui(app: &mut App) -> Result<()> {
     let mut term = ratatui::init();
     let _guard = TerminalGuard;
     // A panic hook also turns off mouse capture; ratatui's own hook only resets the screen.
@@ -74,9 +74,9 @@ fn run_tui_app(app: &mut App) -> Result<()> {
     event_loop(&mut term, app).context("terminal error")
 }
 
-fn run_tui() -> Result<()> {
+fn open_app() -> Result<()> {
     let mut app = load_app()?;
-    run_tui_app(&mut app)?;
+    run_tui(&mut app)?;
     // Printed on the normal screen: inside the alternate screen it would vanish on restore.
     if let Some(notice) = app.exit_notice() {
         eprintln!("yayata: {notice}");
@@ -87,7 +87,7 @@ fn run_tui() -> Result<()> {
 fn main() -> ExitCode {
     let cli = Cli::from_env(yayata::data_path().as_deref());
     let result = match &cli.command {
-        None => run_tui(),
+        None => open_app(),
         Some(command) => run_command(command, cli.json),
     };
     match result {

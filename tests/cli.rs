@@ -110,3 +110,21 @@ fn json_errors_go_to_stderr_with_a_failing_exit_code() {
         .unwrap();
     assert!(String::from_utf8_lossy(&plain.stderr).starts_with("yayata: no todo with id 7"));
 }
+
+#[test]
+fn json_mode_turns_usage_errors_into_json_too() {
+    let d = dir("usage-json");
+    let out = yayata(&d.join("t.json"), &d.join("c.toml"))
+        .args(["--json", "todo", "bogus"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stderr).trim()).unwrap();
+    assert!(err["error"].as_str().unwrap().contains("bogus"), "{err}");
+    let plain = yayata(&d.join("t.json"), &d.join("c.toml"))
+        .args(["todo", "bogus"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&plain.stderr).contains("Usage"));
+}

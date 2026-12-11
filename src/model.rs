@@ -258,8 +258,14 @@ impl History {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Store {
     pub lists: Vec<List>,
+    /// Highest id ever handed out, so a deleted todo's id is never given to a new one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    next_id: u64,
     #[serde(skip)]
     history: History,
+    /// The file's stamp from before it was read (None: not loaded from a file, or no file yet).
+    #[serde(skip)]
+    loaded: Option<Stamp>,
 }
 
 impl Store {
@@ -270,7 +276,9 @@ impl Store {
         }
         let mut store = Store {
             lists,
+            next_id: 0,
             history: History::default(),
+            loaded: None,
         };
         store.tidy();
         store
@@ -279,17 +287,21 @@ impl Store {
     /// Repair depths and give todos without an id one (ids are never reused within a store).
     fn tidy(&mut self) {
         self.lists.iter_mut().for_each(List::normalize);
-        let mut last = self.last_id();
-        let missing = self.lists.iter_mut().flat_map(|l| &mut l.items);
-        for todo in missing.filter(|t| t.id == 0) {
-            last += 1;
-            todo.id = last;
+        for l in 0..self.lists.len() {
+            for i in 0..self.lists[l].items.len() {
+                if self.lists[l].items[i].id == 0 {
+                    self.lists[l].items[i].id = self.fresh_id();
+                }
+            }
         }
     }
 
-    fn last_id(&self) -> u64 {
+    /// A new id: above every id in use and every id handed out before.
+    fn fresh_id(&mut self) -> u64 {
         let todos = self.lists.iter().flat_map(|l| &l.items);
-        todos.map(|t| t.id).max().unwrap_or(0)
+        let top = todos.map(|t| t.id).max().unwrap_or(0);
+        self.next_id = self.next_id.max(top) + 1;
+        self.next_id
     }
 
     /// (list, index) of the todo with this id.
@@ -328,9 +340,15 @@ impl Store {
     /// # Errors
     /// Fails on unreadable files and on corrupt JSON (which is never silently replaced).
     pub fn load(path: &Path) -> Result<Self, StoreError> {
+        Ok(Store::read(path)?.unwrap_or_else(Store::sample))
+    }
+
+    /// The store in the file, or None when there is no file.
+    fn read(path: &Path) -> Result<Option<Self>, StoreError> {
+        let seen = stamp(path); // before the read: a write after it is then noticed, not skipped
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Store::sample()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(source) => {
                 return Err(StoreError::Io {
                     path: path.into(),
@@ -347,7 +365,14 @@ impl Store {
             store.lists.push(List::named("Inbox"));
         }
         store.tidy();
-        Ok(store)
+        store.loaded = seen;
+        Ok(Some(store))
+    }
+
+    /// The file's stamp from just before this store was read from it.
+    #[must_use]
+    pub fn loaded_stamp(&self) -> Option<Stamp> {
+        self.loaded
     }
 
     /// Like `load`, but a missing file gives an empty store (for the command line, which
@@ -356,11 +381,7 @@ impl Store {
     /// # Errors
     /// Same as `load`.
     pub fn load_or_empty(path: &Path) -> Result<Self, StoreError> {
-        if path.exists() {
-            Store::load(path)
-        } else {
-            Ok(Store::new(vec![]))
-        }
+        Ok(Store::read(path)?.unwrap_or_else(|| Store::new(vec![])))
     }
 
     /// Read, change and write the file while holding its lock, so a change made by another
@@ -454,7 +475,7 @@ impl Store {
             return None;
         }
         self.snapshot();
-        let id = self.last_id() + 1;
+        let id = self.fresh_id();
         let items = &mut self.lists[list].items;
         items.push(Todo {
             text: text.into(),
@@ -1061,7 +1082,8 @@ mod tests {
             again,
             // the old file gains only ids; nothing else changes
             serde_json::from_str::<serde_json::Value>(
-                &old.replace(r#""done":true"#, r#""done":true,"id":1"#)
+                &old.replace(r#"{"lists""#, r#"{"next_id":2,"lists""#)
+                    .replace(r#""done":true"#, r#""done":true,"id":1"#)
                     .replace(r#""done":false"#, r#""done":false,"id":2"#)
             )
             .unwrap()

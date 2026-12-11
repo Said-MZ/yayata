@@ -10,8 +10,8 @@ description: Read and edit the user's yayata todo lists from the command line. U
 Rules:
 
 - Never edit the data file by hand. Use these commands; they take a lock.
-- Todos have a stable numeric `id`. Read ids with `todo ls`, then pass them to other commands. Positions change while the app is open; ids do not.
-- Add `--json` to any command for machine-readable output. Errors then go to stderr as `{"error": "..."}` with a non-zero exit code.
+- Todos have a stable numeric `id`. Read ids with `todo ls`, then pass them to other commands. Positions change while the app is open; ids do not. An id is never reused, so a stale id gives an error, not another todo.
+- Add `--json` to any command for machine-readable output. Errors, including usage errors, then go to stderr as `{"error": "..."}` with a non-zero exit code.
 - A list is named by its name (any case) or its 1-based position.
 - A todo can have children (nesting has no depth limit). Moving, deleting, folding and indenting act on the todo together with its children.
 
@@ -50,3 +50,4 @@ yayata todo outdent 3                   # out of its parent
 2. To plan a task, add a parent with `todo add`, read its `id` from the output, then add each step with `--under <id>`.
 3. Prefer `todo done` over `todo rm` for finished work: the user can still see it.
 4. Do not mass-delete or rewrite lists the user did not ask about.
+5. `list rm` deletes a list and every todo in it at once, with no prompt. Ask the user first. If two lists differ only in case, name the one you mean by its position.

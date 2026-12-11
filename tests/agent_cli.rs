@@ -229,3 +229,51 @@ fn skill_install_writes_the_skill_to_both_default_places_or_one_dir() {
             .contains("--dir")
     );
 }
+
+#[test]
+fn rm_with_a_repeated_id_deletes_it_once_and_counts_what_went() {
+    let s = Sandbox::new("rmdup");
+    for t in ["a", "b", "c", "d"] {
+        s.ok(&format!("todo add {t}"));
+    }
+    let out = s.ok("todo rm 2 2");
+    assert_eq!(out.trim(), "deleted 1");
+    assert_eq!(s.shape(), ["a:0", "c:0", "d:0"]);
+    let json = s.json("todo rm 3 3 4");
+    assert_eq!(json["deleted"], serde_json::json!([3, 4]));
+    s.ok("todo add parent");
+    s.ok("todo add kid --under 5");
+    assert_eq!(s.ok("todo rm 5").trim(), "deleted 2", "children count too");
+}
+
+#[test]
+fn ids_are_never_reused_even_after_the_highest_is_deleted() {
+    let s = Sandbox::new("ids");
+    s.ok("todo add a");
+    s.ok("todo add b");
+    s.ok("todo rm 2");
+    let json = s.json("todo add c");
+    assert_eq!(json["todo"]["id"], 3);
+    assert!(s.run("todo done 2").is_err(), "the old id stays dead");
+}
+
+#[test]
+fn a_name_that_matches_two_lists_is_refused_unless_the_case_is_exact() {
+    let s = Sandbox::new("dup-lists");
+    s.ok("list add Work");
+    s.ok("list add work");
+    assert!(s.run("list rm WORK").unwrap_err().contains("several"));
+    s.ok("list rm work");
+    assert_eq!(s.json("list ls")["lists"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn skill_install_says_when_it_replaces_a_different_file() {
+    let s = Sandbox::new("skill2");
+    let dir = s.dir.join("d");
+    let cmd = format!("skill install --dir {}", dir.display());
+    assert!(s.ok(&cmd).contains("installed"));
+    assert!(s.ok(&cmd).contains("unchanged"));
+    std::fs::write(dir.join("yayata/SKILL.md"), "mine").unwrap();
+    assert!(s.ok(&cmd).contains("replaced"));
+}

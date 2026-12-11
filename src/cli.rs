@@ -2,15 +2,21 @@
 //! `yayata skill install`. Every change runs under the data file's lock and re-reads the
 //! file first, so it is safe while the app is open (the app reloads when the file changes).
 //! Todos are addressed by their stable id, never by position.
-use crate::model::{Store, Undo};
+use crate::model::{List, Store, Undo};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::Serialize;
 use std::{
+    collections::HashSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
+
+const HELP: &str = "Without a command, yayata opens the app.\n\n\
+    config: $YAYATA_CONFIG or ~/.config/yayata/config.toml\n\
+    data:   $YAYATA_DATA, else the default file named below\n\
+    keys:   press ? inside the app";
 
 const SKILL: &str = include_str!("../skills/yayata/SKILL.md");
 
@@ -18,10 +24,7 @@ const SKILL: &str = include_str!("../skills/yayata/SKILL.md");
 #[command(
     version,
     about = "A mouse-first todo app for the terminal",
-    after_help = "Without a command, yayata opens the app.\n\n\
-        config: $YAYATA_CONFIG or ~/.config/yayata/config.toml\n\
-        data:   $YAYATA_DATA, else the default file named below\n\
-        keys:   press ? inside the app"
+    after_help = HELP
 )]
 pub struct Cli {
     /// Print JSON (errors go to stderr as {"error": "..."})
@@ -129,20 +132,31 @@ pub enum SkillCmd {
 }
 
 impl Cli {
-    /// Parse the process arguments; `--help` also names the data file in use.
+    /// Parse the process arguments; `--help` also names the data file in use. With `--json`,
+    /// a usage error is printed as `{"error": ...}` on stderr, like every other error.
     #[must_use]
     pub fn from_env(data: Option<&Path>) -> Cli {
         let active = data.map_or_else(|| "none (sample data)".into(), |p| p.display().to_string());
-        let footer = format!(
-            "{}\n\nactive data file: {active}",
-            Cli::command()
-                .get_after_help()
-                .map(ToString::to_string)
-                .unwrap_or_default()
-        );
-        let matches = Cli::command().after_help(footer).get_matches();
-        Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
+        let command = Cli::command().after_help(format!("{HELP}\n\nactive data file: {active}"));
+        let args: Vec<_> = std::env::args_os().collect();
+        let parsed = command
+            .try_get_matches_from(&args)
+            .and_then(|m| Cli::from_arg_matches(&m));
+        parsed.unwrap_or_else(|e| {
+            if e.use_stderr() && args.iter().any(|a| a == "--json") {
+                eprintln!("{}", usage_error(&e));
+                std::process::exit(e.exit_code());
+            }
+            e.exit()
+        })
     }
+}
+
+/// A clap usage error as the JSON line scripts expect.
+fn usage_error(e: &clap::Error) -> serde_json::Value {
+    let message = e.render().to_string();
+    let first = message.lines().next().unwrap_or_default();
+    serde_json::json!({ "error": first.trim_start_matches("error: ") })
 }
 
 /// Where a command reads and writes.
@@ -172,51 +186,57 @@ struct TodoView {
     collapsed: bool,
 }
 
-fn todo_views(store: &Store, only: Option<usize>) -> Vec<TodoView> {
-    let mut views = vec![];
-    for (l, list) in store.lists.iter().enumerate() {
-        if only.is_some_and(|o| o != l) {
-            continue;
-        }
-        for (i, todo) in list.items.iter().enumerate() {
-            views.push(TodoView {
-                id: todo.id,
-                text: todo.text.clone(),
-                done: todo.done,
-                list: list.name.clone(),
-                depth: todo.depth,
-                parent: list.parent(i).map(|p| list.items[p].id),
-                collapsed: todo.collapsed,
-            });
-        }
+fn view(list: &List, i: usize) -> TodoView {
+    let todo = &list.items[i];
+    TodoView {
+        id: todo.id,
+        text: todo.text.clone(),
+        done: todo.done,
+        list: list.name.clone(),
+        depth: todo.depth,
+        parent: list.parent(i).map(|p| list.items[p].id),
+        collapsed: todo.collapsed,
     }
-    views
+}
+
+fn todo_views(store: &Store, only: Option<usize>) -> Vec<TodoView> {
+    let lists = store.lists.iter().enumerate();
+    let lists = lists.filter(|(l, _)| only.is_none_or(|o| o == *l));
+    lists
+        .flat_map(|(_, list)| (0..list.items.len()).map(|i| view(list, i)))
+        .collect()
 }
 
 fn view_of(store: &Store, id: u64) -> Result<TodoView> {
     let (l, i) = store.locate(id).ok_or_else(|| missing(id))?;
-    let all = todo_views(store, Some(l));
-    Ok(all.into_iter().nth(i).expect("located todo has a view"))
+    Ok(view(&store.lists[l], i))
 }
 
 fn missing(id: u64) -> anyhow::Error {
     anyhow!("no todo with id {id}")
 }
 
-/// A list by name (any case), else by 1-based position.
+/// A list by name (exact case first, else any case, which must be unambiguous), else by
+/// 1-based position.
 fn find_list(store: &Store, key: &str) -> Result<usize> {
-    let by_name = store
-        .lists
-        .iter()
-        .position(|l| l.name.eq_ignore_ascii_case(key));
-    by_name
-        .or_else(|| {
-            key.parse::<usize>()
-                .ok()?
-                .checked_sub(1)
-                .filter(|&i| i < store.lists.len())
-        })
-        .ok_or_else(|| anyhow!("no list \"{key}\""))
+    let named = |same: fn(&str, &str) -> bool| -> Vec<usize> {
+        let all = store.lists.iter().enumerate();
+        all.filter(|(_, l)| same(&l.name, key))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let exact = named(|a, b| a == b);
+    let loose = named(str::eq_ignore_ascii_case);
+    match (exact.as_slice(), loose.as_slice()) {
+        ([i], _) | ([], [i]) => Ok(*i),
+        ([], []) => key
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < store.lists.len())
+            .ok_or_else(|| anyhow!("no list \"{key}\"")),
+        _ => bail!("several lists match \"{key}\"; use its 1-based position"),
+    }
 }
 
 fn find_todo(store: &Store, id: u64) -> Result<(usize, usize)> {
@@ -254,8 +274,8 @@ struct Todos {
     todos: Vec<TodoView>,
 }
 #[derive(Serialize)]
-struct One {
-    todo: TodoView,
+struct One<'a> {
+    todo: &'a TodoView,
 }
 #[derive(Serialize)]
 struct Deleted {
@@ -367,23 +387,35 @@ fn todo(cmd: &TodoCmd, env: &Env, out: &mut impl Write) -> Result<()> {
         }
         return print(out, env, &Todos { todos }, &human.join("\n"));
     }
-    let (json, human) = Store::update(env.data, |store| change_todos(cmd, store))?;
-    if env.json {
-        serde_json::to_writer_pretty(&mut *out, &json)?;
-        writeln!(out)?;
-    } else {
-        writeln!(out, "{human}")?;
+    match Store::update(env.data, |store| change_todos(cmd, store))? {
+        Reply::One(todo) => print(out, env, &One { todo: &todo }, &human_todo(&todo)),
+        Reply::Many(todos) => {
+            let human = todos.iter().map(human_todo).collect::<Vec<_>>().join("\n");
+            print(out, env, &Todos { todos }, &human)
+        }
+        Reply::Deleted { ids, removed } => print(
+            out,
+            env,
+            &Deleted { deleted: ids },
+            &format!("deleted {removed}"),
+        ),
     }
-    Ok(())
 }
 
-/// Apply a todo-changing command. Returns the JSON result and its human line.
-fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<(serde_json::Value, String)> {
-    let one = |store: &Store, id| -> Result<(serde_json::Value, String)> {
-        let view = view_of(store, id)?;
-        let line = human_todo(&view);
-        Ok((serde_json::to_value(One { todo: view })?, line))
-    };
+/// What a todo-changing command answers with.
+enum Reply {
+    One(TodoView),
+    Many(Vec<TodoView>),
+    /// The ids asked for (without repeats) and how many todos went, children included.
+    Deleted {
+        ids: Vec<u64>,
+        removed: usize,
+    },
+}
+
+/// Apply a todo-changing command.
+fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<Reply> {
+    let one = |store: &Store, id| view_of(store, id).map(Reply::One);
     match cmd {
         TodoCmd::Ls { .. } => unreachable!("read-only, handled before locking"),
         TodoCmd::Add { text, list, under } => {
@@ -408,12 +440,8 @@ fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<(serde_json::Value, 
             for (l, i) in found {
                 store.set_done(l, i, done);
             }
-            let views: Vec<TodoView> = ids
-                .iter()
-                .map(|&id| view_of(store, id))
-                .collect::<Result<_>>()?;
-            let human = views.iter().map(human_todo).collect::<Vec<_>>().join("\n");
-            Ok((serde_json::to_value(Todos { todos: views })?, human))
+            let views = ids.iter().map(|&id| view_of(store, id));
+            Ok(Reply::Many(views.collect::<Result<_>>()?))
         }
         TodoCmd::Edit { id, text } => {
             let (l, i) = find_todo(store, *id)?;
@@ -424,22 +452,22 @@ fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<(serde_json::Value, 
             one(store, *id)
         }
         TodoCmd::Rm { ids } => {
+            let mut ids = ids.clone();
+            let mut seen = HashSet::new();
+            ids.retain(|id| seen.insert(*id)); // `rm 2 2` must not also take the next sibling
             let mut found: Vec<_> = ids
                 .iter()
                 .map(|&id| find_todo(store, id))
                 .collect::<Result<_>>()?;
+            let count = |s: &Store| s.lists.iter().map(|l| l.items.len()).sum::<usize>();
+            let before = count(store);
             // delete from the back so earlier indexes stay valid; a child of a deleted parent is gone already
             found.sort_unstable();
             for &(l, i) in found.iter().rev() {
                 store.delete(l, i);
             }
-            let human = format!("deleted {}", ids.len());
-            Ok((
-                serde_json::to_value(Deleted {
-                    deleted: ids.clone(),
-                })?,
-                human,
-            ))
+            let removed = before - count(store);
+            Ok(Reply::Deleted { ids, removed })
         }
         TodoCmd::Move {
             id,
@@ -519,19 +547,21 @@ fn install(dir: Option<&Path>, env: &Env, out: &mut impl Write) -> Result<()> {
         (None, Some(home)) => vec![home.join(".claude/skills"), home.join(".agents/skills")],
         (None, None) => bail!("cannot find your home directory; pass --dir"),
     };
-    let mut installed = vec![];
+    let (mut installed, mut human) = (vec![], vec![]);
     for root in roots {
         let folder = root.join("yayata");
         fs::create_dir_all(&folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let file = folder.join("SKILL.md");
+        let what = match fs::read_to_string(&file) {
+            Ok(old) if old == SKILL => "unchanged",
+            Ok(_) => "replaced (it differed)",
+            Err(_) => "installed",
+        };
         fs::write(&file, SKILL).with_context(|| format!("cannot write {}", file.display()))?;
+        human.push(format!("{what} {}", file.display()));
         installed.push(file);
     }
-    let human = installed
-        .iter()
-        .map(|p| format!("installed {}", p.display()))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let human = human.join("\n");
     print(out, env, &Paths { installed }, &human)
 }
