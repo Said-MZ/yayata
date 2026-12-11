@@ -2,6 +2,8 @@
 
 Yet another yata: a todo app for the terminal. Mouse first, vim keys second. Written in Rust with [ratatui](https://ratatui.rs).
 
+![yayata demo: add, check, edit, drag to reorder, theme switch, undo](docs/demo.gif)
+
 ![yayata with the tokyonight theme](docs/screenshot.svg)
 
 <sub>Rendered from the real UI by `cargo run --example screenshot`. A [gruvbox](docs/screenshot-gruvbox.svg) version is in `docs/`.</sub>
@@ -69,6 +71,9 @@ Colors: `bg fg dim accent accent2 done select hover border danger success bar`. 
 cargo test                                          # model, config, headless UI/mouse tests, CLI tests
 cargo llvm-cov --fail-under-lines 90                # coverage gate used in CI (needs cargo-llvm-cov)
 cargo run --example screenshot -- gruvbox out.svg   # render a theme to SVG
+# re-record the demo GIF (real binary, scripted mouse clicks; needs python3 and agg):
+python3 docs/demo/record.py target/release/yayata docs/demo/demo.cast
+agg --font-size 16 --fps-cap 20 docs/demo/demo.cast docs/demo.gif
 ```
 
 Layout: `model` (todos, undo, JSON, no UI), `config/` (theme, icons, key map), `app/` (state, mouse, keys, inline editor), `ui/` (drawing only). The lint set is `clippy::pedantic` (see `Cargo.toml`); CI runs it with `-D warnings`.
