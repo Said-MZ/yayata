@@ -172,7 +172,8 @@ impl App {
     }
 
     /// The pointer is over the gap after as many tabs as lie left of it. Off the tab row
-    /// there is no gap: the bar disappears, and releasing there cancels the drag.
+    /// there is no gap: the bar disappears, and releasing there cancels the drag. Tabs that
+    /// overflow the bar have no hit rect, so a drag past the last visible tab lands before them.
     fn tab_drag_to(&mut self, column: u16, row: u16) {
         self.last_click = None; // moving the pointer ends any double-click in progress
         let gap = self

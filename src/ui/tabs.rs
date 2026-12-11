@@ -38,7 +38,7 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
         }
         gaps.push(x - 1);
         let style = if drag.is_some_and(|d| d.from == i) {
-            // the lifted tab: dimmed so the bar shows where it will land
+            // the lifted tab: select colors and an underline, so it reads as picked up
             Style::new()
                 .bg(theme.select)
                 .fg(theme.accent)
