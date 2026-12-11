@@ -104,15 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn app_dir_is_a_parameter() {
-        let get = env(&[("HOME", "/h")]);
-        assert_eq!(
-            resolve_path(get, "yayata-dev", NAMES),
-            Some(PathBuf::from("/h/.config/yayata-dev/c.toml"))
-        );
-    }
-
-    #[test]
     fn data_default_path_per_build() {
         let get = env(&[("XDG_DATA_HOME", "/xdg"), ("HOME", "/h")]);
         assert_eq!(

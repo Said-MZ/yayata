@@ -29,9 +29,8 @@ fn help_prints_usage_and_exits_zero() {
     );
 }
 
-#[cfg(debug_assertions)]
 #[test]
-fn debug_help_shows_active_data_path() {
+fn help_shows_active_data_path() {
     let d = dir("helppath");
     let data = d.join("t.json");
     let out = yayata(&data, &d.join("c.toml")).arg("-h").output().unwrap();
