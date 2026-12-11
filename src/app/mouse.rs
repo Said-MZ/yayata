@@ -31,10 +31,10 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => self.click(target, event.column),
             MouseEventKind::Down(MouseButton::Right) => self.right_click(target),
             MouseEventKind::Drag(MouseButton::Left) if self.tab_drag.is_some() => {
-                self.tab_drag_to(event.column);
+                self.tab_drag_to(event.column, event.row);
             }
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.row),
-            MouseEventKind::Up(MouseButton::Left) => self.release(),
+            MouseEventKind::Up(MouseButton::Left) => self.release(event.row),
             _ => {}
         }
         self.autosave();
@@ -162,8 +162,18 @@ impl App {
         }
     }
 
-    /// The pointer is over the gap after as many tabs as lie left of it.
-    fn tab_drag_to(&mut self, column: u16) {
+    /// Is screen row `y` the tab row?
+    fn over_tabs(&self, y: u16) -> bool {
+        let mut tabs = self
+            .hits
+            .iter()
+            .filter(|(_, t)| matches!(t, Target::Tab(_)));
+        tabs.any(|(rect, _)| rect.y == y)
+    }
+
+    /// The pointer is over the gap after as many tabs as lie left of it. Off the tab row
+    /// there is no gap: the bar disappears, and releasing there cancels the drag.
+    fn tab_drag_to(&mut self, column: u16, row: u16) {
         self.last_click = None; // moving the pointer ends any double-click in progress
         let gap = self
             .hits
@@ -172,15 +182,19 @@ impl App {
                 matches!(target, Target::Tab(_)) && rect.x + rect.width / 2 <= column
             })
             .count();
+        let over = self.over_tabs(row);
         if let Some(drag) = self.tab_drag.as_mut() {
-            drag.gap = Some(gap);
+            drag.gap = over.then_some(gap);
         }
     }
 
-    /// Button released: end any drag and drop a dragged tab where the bar was.
-    fn release(&mut self) {
+    /// Button released: end any drag. A dragged tab drops where the bar was, unless the
+    /// pointer is off the tab row.
+    fn release(&mut self, row: u16) {
         self.drag = None;
+        let on_tabs = self.over_tabs(row);
         if let Some(drag) = self.tab_drag.take()
+            && on_tabs
             && let Some(to) = drag.target()
             && self.store.move_list(drag.from, to)
         {

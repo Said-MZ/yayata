@@ -36,7 +36,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 | Drag the handle or the text | Reorder (one undo step) |
 | Mouse wheel | Scroll. Over the tabs it switches list. |
 | Click a tab, `+` tab | Switch list, new list |
-| Drag a tab | Reorder lists. A bar between tabs shows where it lands. Release to drop, any key cancels. |
+| Drag a tab | Reorder lists. A bar between tabs shows where it lands. Release to drop. Releasing off the tab row, or any key, cancels. |
 | Double-click a tab / right-click a tab | Rename / delete the list (asks first) |
 | Bottom buttons | Add, Undo, Redo, Theme, Help, Quit |
 

@@ -1074,3 +1074,32 @@ fn clicking_a_tab_right_after_a_tab_drag_is_not_a_double_click() {
     assert!(h.app.edit.is_none(), "selects instead of renaming");
     assert_eq!(h.app.list, 0);
 }
+
+#[test]
+fn releasing_a_tab_drag_off_the_tab_row_cancels_it() {
+    let mut h = three_lists();
+    let (first, last) = (h.at(Target::Tab(0)), h.at(Target::Tab(2)));
+    let end = (last.0 + 5, last.1);
+    let below = (end.0, end.1 + 6);
+    // drag to a drop gap, then away from the tabs: the bar goes and the release does nothing
+    h.mouse(MouseEventKind::Down(MouseButton::Left), first);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), end);
+    assert!(h.screen().contains('┃'));
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), below);
+    assert!(!h.screen().contains('┃'), "no drop target off the tab row");
+    h.mouse(MouseEventKind::Up(MouseButton::Left), below);
+    assert_eq!(list_names(&h), ["Inbox", "Work", "Home"]);
+    assert_eq!(h.app.list, 0);
+    // a release off the row with no drag event on the way is a cancel too
+    h.mouse(MouseEventKind::Down(MouseButton::Left), first);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), end);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), below);
+    assert_eq!(list_names(&h), ["Inbox", "Work", "Home"]);
+    // and coming back onto the row brings the bar back and drops
+    h.mouse(MouseEventKind::Down(MouseButton::Left), first);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), below);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), end);
+    assert!(h.screen().contains('┃'));
+    h.mouse(MouseEventKind::Up(MouseButton::Left), end);
+    assert_eq!(list_names(&h), ["Work", "Home", "Inbox"]);
+}
