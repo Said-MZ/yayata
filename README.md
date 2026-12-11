@@ -77,7 +77,7 @@ Colors: `bg fg dim accent accent2 done select hover border danger success bar`. 
 
 ## Develop
 
-Debug builds keep their data in the `yayata-dev` directory, release builds in `yayata`. Config is shared in both, so a dev build uses your real theme and keys.
+Debug builds keep their data in the `yayata-dev` directory, release builds in `yayata`. Existing todos are not copied, so a first `cargo run` starts empty (copy `todos.json` over by hand if you want it). Config is shared in both, so a dev build uses your real theme and keys.
 
 ```sh
 cargo test                                          # model, config, headless UI/mouse tests, CLI tests
