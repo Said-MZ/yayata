@@ -1586,3 +1586,58 @@ fn an_unreadable_changed_file_is_never_overwritten() {
         "a deleted file is written afresh by the next change"
     );
 }
+
+#[test]
+fn a_busy_command_line_writer_never_makes_the_app_drop_a_toggle() {
+    use ratatui::crossterm::event::Event;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let path = tmp("burst").join("t.json");
+    let items: Vec<_> = (0..150).map(|i| todo(&format!("t{i}"))).collect();
+    Store::new(vec![List {
+        name: "Inbox".into(),
+        items,
+    }])
+    .save(&path)
+    .unwrap();
+    let mut app = App::new(
+        Store::load(&path).unwrap(),
+        Config::default(),
+        Some(path.clone()),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let (path, stop) = (path.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                cli_adds(&path, "w"); // back to back, like an agent in a loop
+            }
+        })
+    };
+    let key = |app: &mut App, c| {
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char(c),
+            KeyModifiers::NONE,
+        )));
+    };
+    for _ in 0..150 {
+        key(&mut app, 'x');
+        key(&mut app, 'j');
+    }
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+    app.tick(); // pick up the last write
+    for store in [&app.store, &saved(&path)] {
+        let open: Vec<_> = (0..150)
+            .filter(|&i| {
+                !store.lists[0]
+                    .items
+                    .iter()
+                    .any(|t| t.text == format!("t{i}") && t.done)
+            })
+            .collect();
+        assert!(open.is_empty(), "toggles dropped: {open:?}");
+    }
+}

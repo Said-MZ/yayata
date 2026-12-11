@@ -155,8 +155,13 @@ impl Cli {
 /// A clap usage error as the JSON line scripts expect.
 fn usage_error(e: &clap::Error) -> serde_json::Value {
     let message = e.render().to_string();
-    let first = message.lines().next().unwrap_or_default();
-    serde_json::json!({ "error": first.trim_start_matches("error: ") })
+    // everything before the "Usage:" block, on one line
+    let head = message.split("\n\n").next().unwrap_or_default();
+    let words: Vec<_> = head
+        .trim_start_matches("error: ")
+        .split_whitespace()
+        .collect();
+    serde_json::json!({ "error": words.join(" ") })
 }
 
 /// Where a command reads and writes.

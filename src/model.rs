@@ -177,7 +177,11 @@ pub fn lock(path: &Path) -> Result<Lock, StoreError> {
     lock_for(path, LOCK_WAIT)
 }
 
-fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
+/// Like `lock`, with your own wait.
+///
+/// # Errors
+/// Fails when the lock file cannot be created, or the lock stays taken for `wait`.
+pub fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
     let io_err = |source| StoreError::Io {
         path: path.into(),
         source,
@@ -198,7 +202,7 @@ fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
         match file.try_lock() {
             Ok(()) => return Ok(Lock { _file: file }),
             Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(2)); // a busy writer frees the lock only briefly
             }
             Err(TryLockError::WouldBlock) => {
                 return Err(io_err(io::Error::new(
@@ -287,20 +291,23 @@ impl Store {
     /// Repair depths and give todos without an id one (ids are never reused within a store).
     fn tidy(&mut self) {
         self.lists.iter_mut().for_each(List::normalize);
-        for l in 0..self.lists.len() {
-            for i in 0..self.lists[l].items.len() {
-                if self.lists[l].items[i].id == 0 {
-                    self.lists[l].items[i].id = self.fresh_id();
-                }
-            }
+        let mut next = self.next_id.max(self.top_id());
+        let todos = self.lists.iter_mut().flat_map(|l| &mut l.items);
+        for todo in todos.filter(|t| t.id == 0) {
+            next += 1;
+            todo.id = next;
         }
+        self.next_id = next;
+    }
+
+    fn top_id(&self) -> u64 {
+        let todos = self.lists.iter().flat_map(|l| &l.items);
+        todos.map(|t| t.id).max().unwrap_or(0)
     }
 
     /// A new id: above every id in use and every id handed out before.
     fn fresh_id(&mut self) -> u64 {
-        let todos = self.lists.iter().flat_map(|l| &l.items);
-        let top = todos.map(|t| t.id).max().unwrap_or(0);
-        self.next_id = self.next_id.max(top) + 1;
+        self.next_id = self.next_id.max(self.top_id()) + 1;
         self.next_id
     }
 

@@ -128,3 +128,19 @@ fn json_mode_turns_usage_errors_into_json_too() {
         .unwrap();
     assert!(String::from_utf8_lossy(&plain.stderr).contains("Usage"));
 }
+
+#[test]
+fn json_usage_errors_keep_the_whole_message() {
+    let d = dir("usage-json2");
+    let out = yayata(&d.join("t.json"), &d.join("c.toml"))
+        .args(["--json", "todo", "done"])
+        .output()
+        .unwrap();
+    let err: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stderr).trim()).unwrap();
+    let text = err["error"].as_str().unwrap();
+    assert!(
+        text.contains("required arguments") && text.contains("IDS"),
+        "{text}"
+    );
+}

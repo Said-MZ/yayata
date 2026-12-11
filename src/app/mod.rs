@@ -12,7 +12,7 @@ use crate::{
     model::{self, Stamp, Store, StoreError},
 };
 use ratatui::{
-    crossterm::event::{Event, KeyEventKind},
+    crossterm::event::{Event, KeyEventKind, MouseEventKind},
     layout::Rect,
 };
 use std::{
@@ -32,6 +32,23 @@ enum Ask {
     Todo(u64),
     List(String),
 }
+
+/// What the user is on, by identity, so a reload can find it again.
+struct Anchor {
+    sel: Option<u64>,
+    list: String,
+    asked: Option<Ask>,
+}
+
+/// What an open inline edit is about, by identity.
+enum EditTarget {
+    Todo(u64),
+    List(String),
+    Nothing,
+}
+
+/// How long an event waits for a busy writer before it goes on without the lock.
+const HOLD_WAIT: Duration = Duration::from_secs(2);
 
 const FLASH_TIME: Duration = Duration::from_secs(5);
 
@@ -164,6 +181,9 @@ struct Saver {
     path: Option<PathBuf>,
     saved_rev: u64,
     seen: Option<Stamp>,
+    /// The file lock, held for the length of one event so no other process can write
+    /// between the reload that starts the event and the save that ends it.
+    held: Option<model::Lock>,
 }
 
 impl Saver {
@@ -174,6 +194,17 @@ impl Saver {
             path,
             saved_rev: rev,
             seen,
+            held: None,
+        }
+    }
+
+    /// Take the file lock for this event. Best effort: after a short wait the event goes on
+    /// without it, and `flush` then refuses to overwrite a changed file.
+    fn hold(&mut self) {
+        if self.held.is_none()
+            && let Some(path) = &self.path
+        {
+            self.held = model::lock_for(path, HOLD_WAIT).ok();
         }
     }
 
@@ -185,12 +216,17 @@ impl Saver {
     fn flush(&mut self, store: &Store) -> Result<(), StoreError> {
         if self.is_dirty(store) {
             if let Some(path) = &self.path {
-                let _lock = model::lock(path)?;
+                let own = if self.held.is_some() {
+                    None
+                } else {
+                    Some(model::lock(path)?)
+                };
                 if model::stamp(path) != self.seen {
                     return Err(StoreError::Changed { path: path.clone() });
                 }
                 store.write(path)?;
                 self.seen = model::stamp(path);
+                drop(own);
             }
             self.saved_rev = store.rev();
         }
@@ -256,7 +292,14 @@ impl App {
     }
 
     /// Route one terminal event to the right handler. Key releases and unknown events are ignored.
+    ///
+    /// An event that can change data holds the file lock from the reload to the save, so a
+    /// busy command-line writer cannot slip in between and make the app drop the change.
     pub fn on_event(&mut self, event: Event) {
+        let hover = matches!(&event, Event::Mouse(m) if m.kind == MouseEventKind::Moved);
+        if !hover {
+            self.saver.hold();
+        }
         self.sync_external();
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
@@ -264,6 +307,7 @@ impl App {
             Event::Paste(text) => self.on_paste(&text),
             _ => {}
         }
+        self.saver.held = None;
     }
 
     /// Take over the screen geometry measured while drawing.
@@ -331,53 +375,62 @@ impl App {
         self.reload(&path, now);
     }
 
-    /// Replace the store with the file's content. The selection, the open delete prompt and
-    /// the active list follow their todo or list by identity, not by position; a prompt whose
-    /// target is gone is cancelled.
+    /// Replace the store with the file's content, keeping what the user is on (see `Anchor`).
     fn reload(&mut self, path: &Path, now: Option<Stamp>) {
         let store = match Store::load(path) {
             Ok(store) => store,
             // keep `seen` as it was: saves stay refused instead of overwriting the bad file
             Err(e) => return self.flash(format!("cannot reload: {e}")),
         };
-        let id_at = |app: &App, i| app.store.item(app.list, i).map(|t| t.id);
-        let (sel_id, list_name) = (
-            id_at(self, self.sel),
-            self.store.lists[self.list].name.clone(),
-        );
-        let asked = match self.confirm {
-            Some(Pending::Todo(i)) => id_at(self, i).map(Ask::Todo),
-            Some(Pending::List(i)) => self.store.lists.get(i).map(|l| Ask::List(l.name.clone())),
-            None => None,
-        };
+        let anchor = self.anchor();
         let dropped = self.saver.is_dirty(&self.store);
         self.store = store;
         self.saver.saved_rev = self.store.rev();
         self.saver.seen = now;
-        if let Some(i) = self.store.lists.iter().position(|l| l.name == list_name) {
-            self.list = i;
-        }
-        let here = |app: &App, id| app.store.locate(id).filter(|&(l, _)| l == app.list);
-        if let Some((_, i)) = sel_id.and_then(|id| here(self, id)) {
-            self.sel = i;
-        }
-        let cancelled = self.confirm.is_some();
-        self.confirm = match asked {
-            Some(Ask::Todo(id)) => here(self, id).map(|(_, i)| Pending::Todo(i)),
-            Some(Ask::List(name)) => self
-                .store
-                .lists
-                .iter()
-                .position(|l| l.name == name)
-                .map(Pending::List),
-            None => None,
-        };
-        self.clamp();
-        self.flash(match (dropped, cancelled && self.confirm.is_none()) {
+        let cancelled = self.restore(anchor);
+        self.flash(match (dropped, cancelled) {
             (_, true) => "reloaded: that todo changed, nothing deleted",
             (true, _) => "reloaded (your unsaved change was dropped)",
             _ => "reloaded: file changed elsewhere",
         });
+    }
+
+    fn anchor(&self) -> Anchor {
+        let id_at = |i| self.store.item(self.list, i).map(|t| t.id);
+        Anchor {
+            sel: id_at(self.sel),
+            list: self.store.lists[self.list].name.clone(),
+            asked: match self.confirm {
+                Some(Pending::Todo(i)) => id_at(i).map(Ask::Todo),
+                Some(Pending::List(i)) => {
+                    self.store.lists.get(i).map(|l| Ask::List(l.name.clone()))
+                }
+                None => None,
+            },
+        }
+    }
+
+    /// Find the anchor again in the reloaded store. True when an open delete prompt lost
+    /// its target and was cancelled.
+    fn restore(&mut self, anchor: Anchor) -> bool {
+        if let Some(i) = self.store.lists.iter().position(|l| l.name == anchor.list) {
+            self.list = i;
+        }
+        let here = |app: &App, id| app.store.locate(id).filter(|&(l, _)| l == app.list);
+        if let Some((_, i)) = anchor.sel.and_then(|id| here(self, id)) {
+            self.sel = i;
+        }
+        let asked = self.confirm.is_some();
+        self.confirm = match anchor.asked {
+            Some(Ask::Todo(id)) => here(self, id).map(|(_, i)| Pending::Todo(i)),
+            Some(Ask::List(name)) => {
+                let at = self.store.lists.iter().position(|l| l.name == name);
+                at.map(Pending::List)
+            }
+            None => None,
+        };
+        self.clamp();
+        asked && self.confirm.is_none()
     }
 
     /// Bracketed paste: insert into the open edit, newlines become spaces.
@@ -530,35 +583,48 @@ impl App {
         if now == self.saver.seen || now.is_none() {
             return true;
         }
-        let todo = match edit.kind {
-            EditKind::Todo(i) => self.store.item(self.list, i).map(|t| t.id),
-            _ => None,
-        };
-        let renamed = match edit.kind {
-            EditKind::RenameList(i) => self.store.lists.get(i).map(|l| l.name.clone()),
-            _ => None,
-        };
+        let target = self.edit_target(edit.kind);
         self.reload(&path, now);
-        let target = match (edit.kind, todo, renamed) {
-            (EditKind::Todo(_), Some(id), _) => self.store.locate(id).map(|(l, i)| {
-                self.list = l;
-                EditKind::Todo(i)
-            }),
-            (EditKind::RenameList(_), _, Some(name)) => {
-                let at = self.store.lists.iter().position(|l| l.name == name);
-                at.map(EditKind::RenameList)
-            }
-            (EditKind::Todo(_) | EditKind::RenameList(_), ..) => None,
-            (kind, ..) => Some(kind),
-        };
-        match target {
+        let kind = target.and_then(|t| self.follow(edit.kind, &t));
+        match kind {
             Some(kind) => edit.kind = kind,
             None => self.flash(format!(
                 "changed elsewhere, edit not applied: {}",
                 edit.text()
             )),
         }
-        target.is_some()
+        kind.is_some()
+    }
+
+    /// What an edit is about, by identity. None when its todo or list is already gone.
+    fn edit_target(&self, kind: EditKind) -> Option<EditTarget> {
+        match kind {
+            EditKind::Todo(i) => self
+                .store
+                .item(self.list, i)
+                .map(|t| EditTarget::Todo(t.id)),
+            EditKind::RenameList(i) => self
+                .store
+                .lists
+                .get(i)
+                .map(|l| EditTarget::List(l.name.clone())),
+            EditKind::NewTodo | EditKind::NewList => Some(EditTarget::Nothing),
+        }
+    }
+
+    /// The edit's kind pointing at its target in the reloaded store, or None when it is gone.
+    fn follow(&mut self, kind: EditKind, target: &EditTarget) -> Option<EditKind> {
+        match target {
+            EditTarget::Todo(id) => self.store.locate(*id).map(|(l, i)| {
+                self.list = l;
+                EditKind::Todo(i)
+            }),
+            EditTarget::List(name) => {
+                let at = self.store.lists.iter().position(|l| &l.name == name);
+                at.map(EditKind::RenameList)
+            }
+            EditTarget::Nothing => Some(kind),
+        }
     }
 
     /// Enter: commit, and after a new todo reopen the box for fast entry.
