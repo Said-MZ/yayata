@@ -80,7 +80,9 @@ pub fn draw(buf: &mut Buffer, app: &App, area: Rect) {
     }
 
     // feedback message between the two halves
-    if let Some(flash) = app.msg.as_ref().filter(|f| f.is_fresh()) {
+    let drop_hint = app.drop_hint();
+    let flash = app.msg.as_ref().filter(|f| f.is_fresh());
+    if let Some(text) = drop_hint.as_deref().or(flash.map(|f| f.text.as_str())) {
         let room = area
             .right()
             .saturating_sub(right_width)
@@ -88,7 +90,7 @@ pub fn draw(buf: &mut Buffer, app: &App, area: Rect) {
         buf.set_string(
             x + 1,
             area.y,
-            fit(&flash.text, usize::from(room)),
+            fit(text, usize::from(room)),
             Style::new().bg(theme.bar).fg(theme.accent2),
         );
     }

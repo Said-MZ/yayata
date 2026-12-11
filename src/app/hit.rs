@@ -17,6 +17,7 @@ pub enum Target {
     Tab(usize),
     NewTab,
     Handle(usize),
+    Fold(usize),
     Check(usize),
     Text(usize),
     EditBtn(usize),
@@ -33,6 +34,7 @@ impl Target {
     pub fn row(self) -> Option<usize> {
         match self {
             Target::Handle(i)
+            | Target::Fold(i)
             | Target::Check(i)
             | Target::Text(i)
             | Target::EditBtn(i)

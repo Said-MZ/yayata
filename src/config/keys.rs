@@ -19,6 +19,9 @@ pub enum Action {
     MoveDown,
     MoveListLeft,
     MoveListRight,
+    Indent,
+    Outdent,
+    Fold,
     NextList,
     PrevList,
     NewList,
@@ -29,7 +32,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 22] = [
+    pub const ALL: [Action; 25] = [
         Action::Quit,
         Action::Down,
         Action::Up,
@@ -45,6 +48,9 @@ impl Action {
         Action::MoveDown,
         Action::MoveListLeft,
         Action::MoveListRight,
+        Action::Indent,
+        Action::Outdent,
+        Action::Fold,
         Action::NextList,
         Action::PrevList,
         Action::NewList,
@@ -73,6 +79,9 @@ impl Action {
             Action::MoveDown => "move_down",
             Action::MoveListLeft => "move_list_left",
             Action::MoveListRight => "move_list_right",
+            Action::Indent => "indent",
+            Action::Outdent => "outdent",
+            Action::Fold => "fold",
             Action::NextList => "next_list",
             Action::PrevList => "prev_list",
             Action::NewList => "new_list",
@@ -101,6 +110,9 @@ impl Action {
             Action::MoveDown => "move todo down",
             Action::MoveListLeft => "move list left",
             Action::MoveListRight => "move list right",
+            Action::Indent => "nest under previous",
+            Action::Outdent => "move out of parent",
+            Action::Fold => "fold / unfold",
             Action::NextList => "next list",
             Action::PrevList => "previous list",
             Action::NewList => "new list",
@@ -128,6 +140,9 @@ impl Action {
             Action::MoveDown => &["J", "alt+down"],
             Action::MoveListLeft => &["H", "alt+left"],
             Action::MoveListRight => &["L", "alt+right"],
+            Action::Indent => &[">"],
+            Action::Outdent => &["<"],
+            Action::Fold => &["z"],
             Action::NextList => &["tab", "l", "right"],
             Action::PrevList => &["backtab", "h", "left"],
             Action::NewList => &["n"],

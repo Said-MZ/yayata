@@ -113,12 +113,19 @@ pub struct Feedback {
     pub edit_pos: Option<(u16, usize)>,
 }
 
-/// An active mouse drag that reorders a todo.
+/// Screen columns per nesting level; dragging sideways by this much nests or outdents.
+pub const INDENT: u16 = 2;
+
+/// An active mouse drag that moves a todo (and its children) up, down, in or out.
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     moved: bool,
     /// Last pointer row from a real drag event; None until the pointer has moved.
     y: Option<u16>,
+    /// Last pointer column, and the column and depth where the drag started.
+    col: u16,
+    start_col: u16,
+    start_depth: usize,
 }
 
 /// A tab being dragged. The list moves only on release, so the user can still cancel.
@@ -265,10 +272,12 @@ impl App {
 
     /// Timer tick: keep scrolling while the pointer rests above/below the list during a drag.
     pub fn tick(&mut self) {
-        if let Some(Drag { y: Some(y), .. }) = self.drag
+        if let Some(Drag {
+            y: Some(y), col, ..
+        }) = self.drag
             && self.view.is_outside(y)
         {
-            self.drag_to(y);
+            self.drag_to(col, y);
             self.autosave();
         }
     }
@@ -284,10 +293,48 @@ impl App {
         }
     }
 
+    /// The todo being dragged, once it has moved.
+    #[must_use]
+    pub fn lifted(&self) -> Option<usize> {
+        self.drag.filter(|d| d.moved).map(|_| self.sel)
+    }
+
+    /// Todos on screen, in order (see `List::visible`). Screen rows count these, not all todos.
+    #[must_use]
+    pub fn visible(&self) -> Vec<usize> {
+        self.store.lists[self.list].visible(self.lifted())
+    }
+
+    /// Screen row of a todo (rows count only the todos on screen).
+    #[must_use]
+    pub fn row_of(&self, todo: usize) -> usize {
+        self.visible().iter().position(|&i| i == todo).unwrap_or(0)
+    }
+
+    /// What dropping the dragged todo now would do, for the status line.
+    #[must_use]
+    pub fn drop_hint(&self) -> Option<String> {
+        let todo = self.lifted()?;
+        let list = &self.store.lists[self.list];
+        let place = match list.parent(todo) {
+            Some(parent) => format!("inside \"{}\"", list.items[parent].text),
+            None => "at top level".to_string(),
+        };
+        let next = list.items.get(list.subtree_end(todo));
+        Some(match next.filter(|t| t.depth == list.items[todo].depth) {
+            Some(next) => format!("drop {place}, above \"{}\"", next.text),
+            None => format!("drop {place}, last"),
+        })
+    }
+
     fn clamp(&mut self) {
         self.list = self.list.min(self.store.lists.len() - 1);
         self.sel = self.sel.min(self.items_len().saturating_sub(1));
-        self.view.show_row(self.sel);
+        // a todo hidden by a folded parent selects that parent instead
+        if let Some(&shown) = self.visible().iter().rev().find(|&&i| i <= self.sel) {
+            self.sel = shown;
+        }
+        self.view.show_row(self.row_of(self.sel));
     }
 
     /// Save after a change. A failure stays flagged and is retried on the next event.
@@ -334,7 +381,7 @@ impl App {
         if let Some(text) = text {
             self.edit = Some(Edit::new(kind, text));
             if kind == EditKind::NewTodo {
-                self.view.show_row(self.items_len()); // the add row is where typing happens
+                self.view.show_row(self.visible().len()); // the add row is where typing happens
             }
         }
     }
@@ -349,7 +396,7 @@ impl App {
                 .add(list, text)
                 .inspect(|&i| {
                     self.sel = i;
-                    self.view.show_row(i + 1); // keep the add row visible below it
+                    self.view.show_row(self.row_of(i) + 1); // keep the add row visible below it
                 })
                 .is_some(),
             EditKind::Todo(_) if text.trim().is_empty() => {
@@ -422,8 +469,20 @@ impl App {
     }
 
     fn delete_sel(&mut self) {
+        let list = &self.store.lists[self.list];
+        let nested = list
+            .items
+            .get(self.sel)
+            .map_or(0, |_| list.subtree_end(self.sel) - self.sel - 1);
         if let Some(todo) = self.store.delete(self.list, self.sel) {
-            self.flash(format!("deleted \"{}\" - press u or click Undo", todo.text));
+            let with = match nested {
+                0 => String::new(),
+                n => format!(" and {n} nested"),
+            };
+            self.flash(format!(
+                "deleted \"{}\"{with} - press u or click Undo",
+                todo.text
+            ));
             self.clamp();
         }
     }
