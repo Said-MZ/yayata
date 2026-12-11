@@ -7,6 +7,13 @@ mod mouse;
 pub use edit::{Edit, EditKind, Window};
 pub use hit::{Button, HitMap, Target};
 
+/// A delete that waits for the user to confirm it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Todo(usize),
+    List(usize),
+}
+
 use crate::{
     config::{Config, THEMES},
     model::{Store, StoreError},
@@ -146,6 +153,7 @@ pub struct App {
     pub sel: usize,
     pub view: Viewport,
     pub edit: Option<Edit>,
+    pub confirm: Option<Pending>,
     pub hover: Option<Target>,
     pub hits: HitMap,
     /// Screen x of the editing text and its first visible char (set by `ui`), for click-to-place-cursor.
@@ -175,6 +183,7 @@ impl App {
             sel: 0,
             view: Viewport::default(),
             edit: None,
+            confirm: None,
             hover: None,
             hits: HitMap::default(),
             edit_pos: None,
@@ -354,6 +363,35 @@ impl App {
             return;
         }
         self.quit = true;
+    }
+
+    /// Ask before deleting todo `i`; the prompt opens next to it.
+    fn ask_delete_todo(&mut self, i: usize) {
+        if i < self.items_len() {
+            self.sel = i;
+            self.confirm = Some(Pending::Todo(i));
+        }
+    }
+
+    /// Ask before deleting list `i` (the last list cannot go, so it is refused up front).
+    fn ask_delete_list(&mut self, i: usize) {
+        if self.store.lists.len() < 2 {
+            self.flash("cannot delete the last list");
+        } else if i < self.store.lists.len() {
+            self.confirm = Some(Pending::List(i));
+        }
+    }
+
+    /// Close the prompt; delete only on yes. The delete is one undo step as before.
+    fn answer(&mut self, yes: bool) {
+        match self.confirm.take() {
+            Some(Pending::Todo(i)) if yes => {
+                self.sel = i;
+                self.delete_sel();
+            }
+            Some(Pending::List(i)) if yes => self.delete_list(i),
+            _ => {}
+        }
     }
 
     fn delete_sel(&mut self) {

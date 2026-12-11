@@ -7,7 +7,9 @@ impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
         self.next_event();
         self.drag = None; // a lost mouse-up must not leave a drag stuck
-        if self.edit.is_some() {
+        if self.confirm.is_some() {
+            self.confirm_key(key);
+        } else if self.edit.is_some() {
             self.edit_key(key);
         } else if self.show_help {
             self.show_help = false;
@@ -17,6 +19,19 @@ impl App {
             self.msg = None;
         }
         self.autosave();
+    }
+
+    /// The prompt is modal: Enter deletes, Esc cancels, ctrl+c still quits, other keys do nothing.
+    fn confirm_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Enter => self.answer(true),
+            KeyCode::Esc => self.answer(false),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.confirm = None;
+                self.quit_now();
+            }
+            _ => {}
+        }
     }
 
     fn edit_key(&mut self, key: KeyEvent) {
@@ -46,7 +61,7 @@ impl App {
             }
             Action::Add => self.start_edit(EditKind::NewTodo),
             Action::Edit => self.start_edit(EditKind::Todo(sel)),
-            Action::Delete => self.delete_sel(),
+            Action::Delete => self.ask_delete_todo(sel),
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::MoveUp => self.move_sel(sel.checked_sub(1)),
@@ -57,7 +72,7 @@ impl App {
             }
             Action::NewList => self.start_edit(EditKind::NewList),
             Action::RenameList => self.start_edit(EditKind::RenameList(list)),
-            Action::DeleteList => self.delete_list(list),
+            Action::DeleteList => self.ask_delete_list(list),
             Action::Theme => self.cycle_theme(),
             Action::Help => self.show_help = true,
         }

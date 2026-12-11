@@ -1,6 +1,7 @@
 //! Drawing. Every clickable thing registers its rect while it is drawn; `draw` then
 //! stores them in the app. Drawing only reads the app, apart from that final hand-off.
 mod buttons;
+mod confirm;
 mod help;
 mod list;
 mod status;
@@ -120,6 +121,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     let mut out = Out::default();
     tabs::draw(frame, app, tabs_area, &mut out);
     list::draw(frame, app, &view, list_area, &mut out);
+    confirm::draw(frame.buffer_mut(), app, &view, &mut out);
     status::draw(frame.buffer_mut(), app, status_area);
     if footer == 1 {
         buttons::draw(frame.buffer_mut(), app, buttons_area, &mut out);

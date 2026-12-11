@@ -23,6 +23,8 @@ pub enum Target {
     Del(usize),
     AddRow,
     Btn(Button),
+    ConfirmDelete,
+    ConfirmCancel,
 }
 
 impl Target {

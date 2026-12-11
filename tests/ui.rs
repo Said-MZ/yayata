@@ -113,6 +113,8 @@ fn click_checkbox_toggles_and_undo_button_reverts() {
 fn click_delete_then_undo() {
     let mut h = harness(&["a", "b", "c"]);
     h.click(Target::Del(1));
+    assert_eq!(h.texts(), ["a", "b", "c"], "nothing goes before the answer");
+    h.click(Target::ConfirmDelete);
     assert_eq!(h.texts(), ["a", "c"]);
     assert!(h.screen().contains("deleted \"b\""));
     h.key(KeyCode::Char('u'));
@@ -183,6 +185,8 @@ fn tabs_click_new_list_and_right_click_delete() {
     assert_eq!(h.app.list, 2);
     let p = h.at(Target::Tab(2));
     h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert_eq!(h.app.store.lists.len(), 3, "asks first");
+    h.click(Target::ConfirmDelete);
     assert_eq!(h.app.store.lists.len(), 2);
     assert!(h.app.list < 2);
 }
@@ -217,6 +221,7 @@ fn vim_keys_work_without_mouse() {
         .on_key(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT));
     assert_eq!(h.texts(), ["b", "a", "c"]);
     h.key(KeyCode::Char('d'));
+    h.key(KeyCode::Enter);
     assert_eq!(h.texts(), ["a", "c"]);
     h.key(KeyCode::Tab);
     assert_eq!(h.app.list, 1);
@@ -316,6 +321,7 @@ fn lost_mouse_up_does_not_block_saves_and_keys_end_the_drag() {
     );
     h.key(KeyCode::Char('d'));
     assert!(!h.app.dragging());
+    h.key(KeyCode::Enter);
     assert_eq!(
         saved(&path).lists[0].items.len(),
         2,
@@ -412,6 +418,7 @@ fn undo_of_list_delete_returns_to_that_list() {
     h.click(Target::Tab(1));
     h.app
         .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    h.key(KeyCode::Enter);
     assert_eq!(h.app.store.lists.len(), 1);
     h.key(KeyCode::Char('u'));
     assert_eq!(h.app.store.lists.len(), 2);
@@ -496,6 +503,7 @@ fn right_click_on_earlier_tab_keeps_the_current_list() {
     h.click(Target::Tab(1)); // on "Work"
     let p = h.at(Target::Tab(0));
     h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    h.click(Target::ConfirmDelete);
     assert_eq!(h.app.store.lists.len(), 1);
     assert_eq!(h.app.store.lists[h.app.list].name, "Work");
 }
@@ -505,6 +513,7 @@ fn right_click_on_the_last_list_is_refused_and_closes_help() {
     let mut h = harness(&["a"]);
     h.app
         .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    h.key(KeyCode::Enter);
     assert_eq!(h.app.store.lists.len(), 1);
     h.app
         .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
@@ -773,4 +782,82 @@ fn exit_notice_is_none_when_everything_is_saved() {
     let mut h = harness_saving(&["a"], tmp("clean").join("t.json"));
     h.click(Target::Check(0));
     assert_eq!(h.app.exit_notice(), None);
+}
+
+#[test]
+fn delete_prompt_shows_next_to_the_todo_and_enter_deletes() {
+    let mut h = harness(&["a", "b", "c"]);
+    h.click(Target::Text(1));
+    h.key(KeyCode::Char('d'));
+    assert!(h.screen().contains("Delete \"b\"?"));
+    assert!(h.screen().contains("CONFIRM"));
+    let (_, y) = h.at(Target::ConfirmDelete);
+    assert_eq!(y, h.app.view.rows.y + 1, "on the row of the todo");
+    h.key(KeyCode::Char('j')); // other keys are ignored while asking
+    assert_eq!(h.texts(), ["a", "b", "c"]);
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["a", "c"]);
+    assert!(h.app.confirm.is_none());
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.texts(), ["a", "b", "c"], "undo still works");
+}
+
+#[test]
+fn escape_cancel_button_and_outside_click_keep_the_todo() {
+    let mut h = harness(&["a", "b"]);
+    h.key(KeyCode::Char('d'));
+    h.key(KeyCode::Esc);
+    h.key(KeyCode::Char('d'));
+    h.click(Target::ConfirmCancel);
+    h.key(KeyCode::Char('d'));
+    h.click(Target::Btn(Button::Help)); // a click elsewhere only cancels
+    assert!(!h.app.show_help);
+    assert!(h.app.confirm.is_none());
+    h.key(KeyCode::Char('d'));
+    let p = h.at(Target::Text(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert!(h.app.confirm.is_none(), "right-click cancels too");
+    assert_eq!(h.texts(), ["a", "b"]);
+}
+
+#[test]
+fn right_click_on_a_todo_asks_then_deletes() {
+    let mut h = harness(&["a", "b"]);
+    let p = h.at(Target::Text(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert_eq!(h.texts(), ["a", "b"]);
+    h.click(Target::ConfirmDelete);
+    assert_eq!(h.texts(), ["a"]);
+}
+
+#[test]
+fn list_prompt_names_the_list_and_hover_lights_the_button() {
+    let mut h = harness(&["a", "b"]);
+    let p = h.at(Target::Tab(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert!(h.screen().contains("Delete list \"Inbox\" (2 todos)?"));
+    let p = h.at(Target::ConfirmDelete);
+    h.mouse(MouseEventKind::Moved, p);
+    assert_eq!(h.app.hover, Some(Target::ConfirmDelete));
+    h.mouse(MouseEventKind::ScrollDown, h.at(Target::Tab(0)));
+    assert_eq!(
+        h.app.list, 0,
+        "the wheel cannot switch list under the prompt"
+    );
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.store.lists.len(), 2);
+    h.click(Target::Tab(1));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    h.draw();
+    assert!(h.screen().contains("(0 todos)"));
+}
+
+#[test]
+fn ctrl_c_quits_from_the_prompt() {
+    let mut h = harness(&["a"]);
+    h.key(KeyCode::Char('d'));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(h.app.quit);
 }
