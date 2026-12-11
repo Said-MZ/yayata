@@ -52,7 +52,7 @@ Todos are stored as JSON in `~/.local/share/yayata/todos.json` (`$XDG_DATA_HOME`
 File: `~/.config/yayata/config.toml` (`$XDG_CONFIG_HOME` is honored, or set `$YAYATA_CONFIG`). All keys are optional. See the full commented [config.example.toml](config.example.toml). A syntax error stops the app with a message. A bad value (unknown theme, bad color, unparsable key) is shown as a warning in the status line and the default is used.
 
 ```toml
-theme = "catppuccin"          # tokyonight | catppuccin | gruvbox | nord | dracula | rosepine
+theme = "catppuccin"          # tokyonight | catppuccin | gruvbox | nord | dracula | rosepine | material-ocean
 
 [colors]                      # override any color of the theme, as #rrggbb
 accent = "#ff9e64"

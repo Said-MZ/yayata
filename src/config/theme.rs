@@ -9,6 +9,7 @@ pub const THEMES: &[&str] = &[
     "nord",
     "dracula",
     "rosepine",
+    "material-ocean",
 ];
 
 pub(super) const DEFAULT_THEME: &str = "tokyonight";
@@ -63,6 +64,7 @@ fn builtin_source(name: &str) -> Option<&'static str> {
         "nord" => include_str!("../../themes/nord.toml"),
         "dracula" => include_str!("../../themes/dracula.toml"),
         "rosepine" => include_str!("../../themes/rosepine.toml"),
+        "material-ocean" => include_str!("../../themes/material-ocean.toml"),
         _ => return None,
     })
 }
@@ -180,6 +182,19 @@ pub fn parse_color(text: &str) -> Option<Color> {
 mod tests {
     use super::*;
 
+    /// Smallest contrast ratio for dim text (WCAG large text and UI components).
+    const MIN_CONTRAST: f64 = 3.0;
+    const MAX_CHANNEL: f64 = 255.0;
+    // sRGB to linear light, per WCAG 2.x.
+    const LINEAR_KNEE: f64 = 0.03928;
+    const LINEAR_SLOPE: f64 = 12.92;
+    const GAMMA_OFFSET: f64 = 0.055;
+    const GAMMA: f64 = 2.4;
+    const RED_WEIGHT: f64 = 0.2126;
+    const GREEN_WEIGHT: f64 = 0.7152;
+    const BLUE_WEIGHT: f64 = 0.0722;
+    const FLARE: f64 = 0.05;
+
     const KEYS: [&str; 12] = [
         "bg", "fg", "dim", "accent", "accent2", "done", "select", "hover", "border", "danger",
         "success", "bar",
@@ -218,6 +233,34 @@ mod tests {
             }
             Theme::parse(name, text).unwrap();
         }
+    }
+
+    /// WCAG 2.x relative luminance of an sRGB color.
+    fn luminance(color: Color) -> f64 {
+        let Color::Rgb(r, g, b) = color else {
+            panic!("not an rgb color");
+        };
+        let linear = |channel: u8| {
+            let c = f64::from(channel) / MAX_CHANNEL;
+            if c <= LINEAR_KNEE {
+                c / LINEAR_SLOPE
+            } else {
+                ((c + GAMMA_OFFSET) / (1.0 + GAMMA_OFFSET)).powf(GAMMA)
+            }
+        };
+        RED_WEIGHT * linear(r) + GREEN_WEIGHT * linear(g) + BLUE_WEIGHT * linear(b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (a, b) = (luminance(a) + FLARE, luminance(b) + FLARE);
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn material_ocean_dim_text_is_readable() {
+        let t = Theme::builtin("material-ocean").unwrap();
+        assert!(contrast(t.dim, t.bg) >= MIN_CONTRAST);
+        assert!(contrast(t.dim, t.select) >= MIN_CONTRAST);
     }
 
     #[test]

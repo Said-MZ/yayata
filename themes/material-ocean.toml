@@ -1,0 +1,19 @@
+# Material Theme Ocean, from `extension/build/themes/Material-Theme-Ocean.json` in the
+# Equinusocio.vsc-material-theme 34.7.16 package: https://marketplace.visualstudio.com/items?itemName=Equinusocio.vsc-material-theme
+# bg is editor.background, fg is foreground, accent is tab.activeBorder, bar is input.background,
+# accent2, done and danger are the terminal magenta, green and red.
+# dim is the opaque #717cb4 behind the theme's selection, because its own grays (#464b5d comment,
+# #4b526d status bar) are below 3:1 on bg. select is about #717cb4 at 30% mixed into bg, hover is
+# bg lightened for rows, and border is the highlight gray.
+bg = "#0f111a"
+fg = "#babed8"
+dim = "#717cb4"
+accent = "#80cbc4"
+accent2 = "#c792ea"
+done = "#c3e88d"
+select = "#2e334a"
+hover = "#1d2130"
+border = "#1f2233"
+danger = "#f07178"
+success = "#c3e88d"
+bar = "#1a1c25"
