@@ -1,0 +1,54 @@
+# yayata config: copy to ~/.config/yayata/config.toml
+# Every key is optional. Unknown or invalid values show a warning in the status line.
+
+# tokyonight | catppuccin | gruvbox | nord | dracula | rosepine
+theme = "tokyonight"
+
+# Override single colors of the chosen theme (#rrggbb, needs a truecolor terminal).
+[colors]
+# bg = "#1a1b26"      # background
+# fg = "#c0caf5"      # text
+# dim = "#565f89"     # muted text, idle icons
+# accent = "#7aa2f7"  # active tab, selection marker, NORMAL pill
+# accent2 = "#bb9af7" # title, "+" buttons
+# done = "#9ece6a"    # checked items, INSERT pill
+# select = "#292e42"  # selected row, status segments
+# hover = "#3b4261"   # row under the mouse
+# border = "#3b4261"
+# danger = "#f7768e"  # delete hover
+# success = "#9ece6a" # checkbox hover
+# bar = "#16161e"     # status line background
+
+[icons]
+preset = "nerd"       # nerd | unicode (no Nerd Font needed) | ascii (any terminal)
+# checked = ""  # override single icons: checked unchecked add delete edit handle list sep_left sep_right
+
+[layout]
+border = "rounded"    # rounded | plain | double | thick
+show_buttons = true   # clickable Add/Undo/Redo/Theme/Help/Quit bar at the bottom
+show_help_hint = true # mouse tips on the button bar
+padding = 1           # horizontal padding inside the todo list (0-4)
+
+# Listing an action replaces its default keys. Syntax: "j", "G", "ctrl+r", "alt+up",
+# "space", "enter", "esc", "tab", "backtab", "delete", "home", "end", "shift+j".
+[keys]
+# quit        = ["q", "ctrl+c"]
+# down        = ["j", "down"]
+# up          = ["k", "up"]
+# top         = ["g", "home"]
+# bottom      = ["G", "end"]
+# toggle      = ["space", "x"]
+# add         = ["a", "o"]
+# edit        = ["e", "enter"]
+# delete      = ["d", "delete"]
+# undo        = ["u"]
+# redo        = ["ctrl+r"]
+# move_up     = ["K", "alt+up"]
+# move_down   = ["J", "alt+down"]
+# next_list   = ["tab", "l"]
+# prev_list   = ["backtab", "h"]
+# new_list    = ["n"]
+# rename_list = ["r"]
+# delete_list = ["D"]
+# theme       = ["t"]
+# help        = ["?"]
