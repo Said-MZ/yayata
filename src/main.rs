@@ -15,7 +15,7 @@ use yayata::{app::App, config::Config, model::Store, ui};
 const HELP: &str = "yayata - mouse-first todo app
 
 config: $YAYATA_CONFIG or ~/.config/yayata/config.toml
-data:   $YAYATA_DATA or ~/.local/share/yayata/todos.json (yayata-dev in debug builds)
+data:   $YAYATA_DATA, else the default file named below
 keys:   press ? inside the app";
 
 /// Load config and data. A corrupt data file is an error, never silently replaced.
