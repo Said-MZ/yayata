@@ -42,7 +42,7 @@ pub fn config_path() -> Option<PathBuf> {
 pub fn themes_dir() -> Option<PathBuf> {
     resolve_path(
         |key| std::env::var_os(key),
-        "yayata",
+        APP_DIR,
         ["YAYATA_THEMES", "XDG_CONFIG_HOME", ".config", "themes"],
     )
 }
