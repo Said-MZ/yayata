@@ -1,0 +1,13 @@
+# Nord: https://www.nordtheme.com/docs/colors-and-palettes
+bg = "#2e3440"
+fg = "#d8dee9"
+dim = "#616e88"
+accent = "#88c0d0"
+accent2 = "#b48ead"
+done = "#a3be8c"
+select = "#3b4252"
+hover = "#434c5e"
+border = "#4c566a"
+danger = "#bf616a"
+success = "#a3be8c"
+bar = "#242933"

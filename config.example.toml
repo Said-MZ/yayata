@@ -1,7 +1,8 @@
 # yayata config: copy to ~/.config/yayata/config.toml
 # Every key is optional. Unknown or invalid values show a warning in the status line.
 
-# tokyonight | catppuccin | gruvbox | nord | dracula | rosepine
+# tokyonight | catppuccin | gruvbox | nord | dracula | rosepine, or the name of a file
+# in ~/.config/yayata/themes/ (same keys as [colors] below, see the themes/ folder)
 theme = "tokyonight"
 
 # Override single colors of the chosen theme (#rrggbb, needs a truecolor terminal).

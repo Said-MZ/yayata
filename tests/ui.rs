@@ -639,6 +639,14 @@ fn double_click_renames_a_tab_inline() {
 }
 
 #[test]
+fn theme_key_from_a_user_theme_restarts_at_the_first_builtin() {
+    let mut h = harness(&["a"]);
+    h.app.cfg.theme_name = "mine".into();
+    h.key(KeyCode::Char('t'));
+    assert_eq!(h.app.cfg.theme_name, "tokyonight");
+}
+
+#[test]
 fn theme_and_help_buttons_and_wheel_up_over_tabs() {
     let mut h = harness(&["a"]);
     h.click(Target::Btn(Button::Theme));

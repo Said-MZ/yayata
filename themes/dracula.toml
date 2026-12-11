@@ -1,0 +1,13 @@
+# Dracula: https://draculatheme.com/contribute
+bg = "#282a36"
+fg = "#f8f8f2"
+dim = "#6272a4"
+accent = "#bd93f9"
+accent2 = "#ff79c6"
+done = "#50fa7b"
+select = "#343746"
+hover = "#44475a"
+border = "#44475a"
+danger = "#ff5555"
+success = "#50fa7b"
+bar = "#21222c"

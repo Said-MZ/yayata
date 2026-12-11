@@ -1,0 +1,13 @@
+# Catppuccin Mocha: https://catppuccin.com/palette
+bg = "#1e1e2e"
+fg = "#cdd6f4"
+dim = "#6c7086"
+accent = "#89b4fa"
+accent2 = "#cba6f7"
+done = "#a6e3a1"
+select = "#313244"
+hover = "#45475a"
+border = "#45475a"
+danger = "#f38ba8"
+success = "#a6e3a1"
+bar = "#181825"

@@ -28,6 +28,15 @@ pub fn config_path() -> Option<PathBuf> {
     )
 }
 
+/// `$YAYATA_THEMES` or `~/.config/yayata/themes`
+#[must_use]
+pub fn themes_dir() -> Option<PathBuf> {
+    resolve_path(
+        |key| std::env::var_os(key),
+        ["YAYATA_THEMES", "XDG_CONFIG_HOME", ".config", "themes"],
+    )
+}
+
 /// `$YAYATA_DATA` or `~/.local/share/yayata/todos.json`
 #[must_use]
 pub fn data_path() -> Option<PathBuf> {
