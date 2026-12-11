@@ -17,6 +17,8 @@ pub fn draw(buf: &mut Buffer, app: &App, area: Rect) {
 
     let (mode, mode_color) = if app.show_help {
         ("HELP", theme.accent2)
+    } else if app.confirm.is_some() {
+        ("CONFIRM", theme.danger)
     } else if app.edit.is_some() {
         ("INSERT", theme.done)
     } else {

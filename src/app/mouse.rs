@@ -19,7 +19,8 @@ impl App {
         match event.kind {
             MouseEventKind::Moved => self.hover = target,
             // The wheel must not scroll the list behind the help overlay.
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.show_help => {}
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.show_help || self.confirm.is_some() => {}
             MouseEventKind::ScrollUp => self.scroll(Wheel::Up, target),
             MouseEventKind::ScrollDown => self.scroll(Wheel::Down, target),
             MouseEventKind::Down(MouseButton::Left) => self.click(target, event.column),
@@ -54,9 +55,19 @@ impl App {
     fn right_click(&mut self, target: Option<Target>) {
         if self.show_help {
             self.show_help = false;
+        } else if self.confirm.is_some() {
+            self.answer(false);
         } else if let Some(Target::Tab(i)) = target {
             self.commit_edit();
-            self.delete_list(i);
+            self.ask_delete_list(i);
+        } else if let Some(i) = target.and_then(Target::row) {
+            let (list, sel, offset) = (self.list, self.sel, self.view.offset);
+            self.commit_edit();
+            if self.list != list {
+                // naming a new list switched to it, but the click was on the old list's row
+                (self.list, self.sel, self.view.offset) = (list, sel, offset);
+            }
+            self.ask_delete_todo(i);
         }
     }
 
@@ -94,6 +105,11 @@ impl App {
             self.show_help = false;
             return;
         }
+        if self.confirm.is_some() {
+            // the prompt is modal: only its Delete button deletes, any other click cancels
+            self.answer(target == Some(Target::ConfirmDelete));
+            return;
+        }
         if self.place_edit_cursor(target, column) {
             return;
         }
@@ -127,11 +143,11 @@ impl App {
                 self.start_edit(EditKind::Todo(i));
             }
             Target::Del(i) => {
-                self.sel = i;
-                self.delete_sel();
+                self.ask_delete_todo(i);
             }
             Target::AddRow => self.start_edit(EditKind::NewTodo),
             Target::Btn(button) => self.press(button),
+            Target::ConfirmDelete | Target::ConfirmCancel => {} // only exist while the prompt is open
         }
     }
 

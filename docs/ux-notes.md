@@ -7,9 +7,9 @@ I searched for TUI UX guidance before building (sources at the end). Most of it 
 | Hover and click need visible feedback; keep hover and selection visually different | The row under the mouse gets a lighter background (`hover`). The selected row gets a darker background (`select`) plus an accent marker. Each icon (handle, checkbox, edit, delete) lights up on its own; delete turns red. Buttons invert on hover. |
 | Clear click targets | Each action is an icon in its own 3-column slot (icon plus one space each side). Whole rows, tabs and the "Add todo" row are clickable. |
 | Make mouse support discoverable | A button bar (Add, Undo, Redo, Theme, Help, Quit) and a hint line sit at the bottom. The sample first-run todos describe the gestures. `?` or the Help button opens a cheat sheet built from the live config. |
-| Undo beats confirmation dialogs | Delete has no prompt. Every change (also list changes and a whole drag) is one undo step. The status line says "deleted ... press u or click Undo". Undo and Redo are also buttons. |
+| Confirm deletes inline, and keep undo | Delete asks first with one inline row (Delete / Cancel, Enter / Esc) over the item, so a stray right-click cannot remove data. It is not a dialog: any other click cancels. Every change (also list changes and a whole drag) is one undo step. The status line says "deleted ... press u or click Undo". Undo and Redo are also buttons. |
 | Keyboard path for every action, mouse as an equal path | Every mouse action has a configurable vim-style key (see README). |
-| Non-modal feedback in the status line | Messages (deleted, undo, theme, config warnings) show in the status line for 5 seconds. No pop-up needs a click. |
+| Non-modal feedback in the status line | Messages (deleted, undo, theme, config warnings) show in the status line for 5 seconds. The delete prompt is the only thing that waits for an answer. |
 | Blur-to-commit, Esc-to-cancel inline editing | Clicking elsewhere commits an edit. Esc cancels. Enter on a new todo adds it and keeps the box open for fast entry. Blank text is never saved. |
 | Never lose data | Saves go to a temp file and are renamed. A corrupt data file stops the app with an error instead of being overwritten. |
 | Fallbacks for terminals | Three icon presets (nerd, unicode, ascii). A "terminal too small" screen instead of a broken layout. |
