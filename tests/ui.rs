@@ -809,6 +809,11 @@ fn escape_cancel_button_and_outside_click_keep_the_todo() {
     h.key(KeyCode::Esc);
     h.key(KeyCode::Char('d'));
     h.click(Target::ConfirmCancel);
+    let p = h.at(Target::Text(1));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.sel, 0, "cancel does not move the selection");
+    h.mouse(MouseEventKind::Up(MouseButton::Right), p);
     h.key(KeyCode::Char('d'));
     h.click(Target::Btn(Button::Help)); // a click elsewhere only cancels
     assert!(!h.app.show_help);
@@ -844,6 +849,8 @@ fn list_prompt_names_the_list_and_hover_lights_the_button() {
         h.app.list, 0,
         "the wheel cannot switch list under the prompt"
     );
+    let (_, y) = h.at(Target::ConfirmDelete);
+    assert_eq!(y, 1, "the list prompt sits on the tab row");
     h.key(KeyCode::Esc);
     assert_eq!(h.app.store.lists.len(), 2);
     h.click(Target::Tab(1));
@@ -860,4 +867,35 @@ fn ctrl_c_quits_from_the_prompt() {
     h.app
         .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(h.app.quit);
+}
+
+#[test]
+fn prompt_fits_the_narrowest_terminal() {
+    let store = Store::new(vec![
+        List {
+            name: "A very long list name indeed".into(),
+            items: vec![todo("a todo with a rather long text to be cut")],
+        },
+        List {
+            name: "Two".into(),
+            items: vec![],
+        },
+    ]);
+    let mut h = H {
+        app: App::new(store, Config::default(), None),
+        term: Terminal::new(TestBackend::new(30, 9)).unwrap(),
+    };
+    h.draw();
+    h.key(KeyCode::Char('d'));
+    let (delete, _) = h.at(Target::ConfirmDelete);
+    let (cancel, _) = h.at(Target::ConfirmCancel);
+    // centers of two 8-column buttons with one column between them
+    assert_eq!(cancel - delete, 9);
+    assert!(cancel + 4 < 30, "on screen");
+    assert!(h.screen().contains("Delete"));
+    h.key(KeyCode::Esc);
+    h.key(KeyCode::Char('D'));
+    assert!(h.screen().contains("Cancel"));
+    h.click(Target::ConfirmDelete);
+    assert_eq!(h.app.store.lists.len(), 1);
 }

@@ -1,4 +1,4 @@
-//! The inline "delete?" prompt: one row drawn over the list row it asks about.
+//! The inline "delete?" prompt: one row drawn over the todo it asks about, or over the tab bar for a list.
 use super::{Out, fit, width};
 use crate::app::{App, Pending, Target, Viewport};
 use ratatui::{
@@ -10,26 +10,36 @@ use ratatui::{
 const DELETE: &str = " Delete ";
 const CANCEL: &str = " Cancel ";
 
-pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, out: &mut Out) {
+/// `tabs` is the screen area of the tab bar; a list prompt replaces its row.
+pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, tabs: Rect, out: &mut Out) {
     let Some(pending) = app.confirm else { return };
     let theme = app.cfg.theme;
     let rows = view.rows;
-    let items = &app.store.lists[app.list].items;
-    let (question, line) = match pending {
-        Pending::Todo(i) => (
-            format!("Delete \"{}\"?", items[i].text),
-            i.saturating_sub(view.offset),
-        ),
+    let (question, row) = match pending {
+        Pending::Todo(i) => {
+            let Some(todo) = app.store.lists[app.list].items.get(i) else {
+                return;
+            };
+            let line = u16::try_from(i.saturating_sub(view.offset)).unwrap_or(u16::MAX);
+            let y = rows.y + line.min(rows.height.saturating_sub(1));
+            (
+                format!("Delete \"{}\"?", todo.text),
+                Rect::new(rows.x, y, rows.width, 1),
+            )
+        }
         Pending::List(i) => {
-            let list = &app.store.lists[i];
+            let Some(list) = app.store.lists.get(i) else {
+                return;
+            };
             let n = list.items.len();
             let todos = if n == 1 { "todo" } else { "todos" };
-            (format!("Delete list \"{}\" ({n} {todos})?", list.name), 0)
+            (
+                format!("Delete list \"{}\" ({n} {todos})?", list.name),
+                Rect::new(tabs.x + 1, tabs.y + 1, tabs.width.saturating_sub(2), 1),
+            )
         }
     };
-    let line = u16::try_from(line).unwrap_or(u16::MAX);
-    let y = rows.y + line.min(rows.height.saturating_sub(1));
-    let row = Rect::new(rows.x, y, rows.width, 1);
+    let y = row.y;
     for x in row.left()..row.right() {
         buf[(x, y)].reset();
     }

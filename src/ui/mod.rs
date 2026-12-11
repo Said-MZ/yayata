@@ -121,7 +121,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     let mut out = Out::default();
     tabs::draw(frame, app, tabs_area, &mut out);
     list::draw(frame, app, &view, list_area, &mut out);
-    confirm::draw(frame.buffer_mut(), app, &view, &mut out);
+    confirm::draw(frame.buffer_mut(), app, &view, tabs_area, &mut out);
     status::draw(frame.buffer_mut(), app, status_area);
     if footer == 1 {
         buttons::draw(frame.buffer_mut(), app, buttons_area, &mut out);

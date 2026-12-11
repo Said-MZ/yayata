@@ -27,7 +27,6 @@ impl App {
             KeyCode::Enter => self.answer(true),
             KeyCode::Esc => self.answer(false),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.confirm = None;
                 self.quit_now();
             }
             _ => {}

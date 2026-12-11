@@ -32,7 +32,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 | Click the checkbox | Check or uncheck |
 | Click `+ Add todo` (or the Add button) | Add. Enter adds and keeps the box open. Esc stops. |
 | Double-click the text, or click the pencil | Edit inline. Enter or a click elsewhere saves. Esc cancels. |
-| Click the cross, or right-click a todo | Ask to delete. Click Delete or press Enter to confirm; click Cancel, click elsewhere or press Esc to keep it. Undo with `u` or the Undo button. |
+| Click the cross, or right-click a todo | Ask to delete (the prompt keys are fixed to Enter and Esc, not the key map). Click Delete or press Enter to confirm; click Cancel, click elsewhere or press Esc to keep it. Undo with `u` or the Undo button. |
 | Drag the handle or the text | Reorder (one undo step) |
 | Mouse wheel | Scroll. Over the tabs it switches list. |
 | Click a tab, `+` tab | Switch list, new list |

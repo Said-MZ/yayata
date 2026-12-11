@@ -7,13 +7,6 @@ mod mouse;
 pub use edit::{Edit, EditKind, Window};
 pub use hit::{Button, HitMap, Target};
 
-/// A delete that waits for the user to confirm it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pending {
-    Todo(usize),
-    List(usize),
-}
-
 use crate::{
     config::{Config, THEMES},
     model::{Store, StoreError},
@@ -26,6 +19,13 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+
+/// A delete that waits for the user to confirm it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Todo(usize),
+    List(usize),
+}
 
 const FLASH_TIME: Duration = Duration::from_secs(5);
 
@@ -368,7 +368,6 @@ impl App {
     /// Ask before deleting todo `i`; the prompt opens next to it.
     fn ask_delete_todo(&mut self, i: usize) {
         if i < self.items_len() {
-            self.sel = i;
             self.confirm = Some(Pending::Todo(i));
         }
     }
