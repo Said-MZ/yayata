@@ -199,6 +199,27 @@ impl KeyMap {
                 (action, parsed)
             })
             .collect();
+        KeyMap::explicit_keys_win(bindings, overrides)
+    }
+
+    /// A key the user binds in `[keys]` must not also fire another action's default.
+    fn explicit_keys_win(
+        mut bindings: HashMap<Action, Vec<Binding>>,
+        overrides: &HashMap<String, Vec<String>>,
+    ) -> KeyMap {
+        let is_override = |a: &Action| overrides.contains_key(a.name());
+        let taken: Vec<(KeyCode, KeyModifiers)> = bindings
+            .iter()
+            .filter(|(a, _)| is_override(a))
+            .flat_map(|(_, list)| list.iter().map(|b| (b.code, b.mods)))
+            .collect();
+        for list in bindings
+            .iter_mut()
+            .filter(|(a, _)| !is_override(a))
+            .map(|(_, list)| list)
+        {
+            list.retain(|b| !taken.contains(&(b.code, b.mods)));
+        }
         KeyMap { bindings }
     }
 
@@ -342,6 +363,27 @@ mod tests {
             Some(Action::Up)
         );
         assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn explicit_key_beats_another_actions_default() {
+        let (keys, warnings) = map(&[("new_list", &["right"]), ("down", &["q"])]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let right = press(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(keys.action_for(&right), Some(Action::NewList));
+        let q = press(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(keys.action_for(&q), Some(Action::Down));
+        // the other defaults of the displaced actions stay
+        let l = press(KeyCode::Char('l'), KeyModifiers::NONE);
+        assert_eq!(keys.action_for(&l), Some(Action::NextList));
+        let ctrl_c = press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(keys.action_for(&ctrl_c), Some(Action::Quit));
+        assert!(
+            !keys
+                .bindings(Action::NextList)
+                .iter()
+                .any(|b| b.text == "right")
+        );
     }
 
     #[test]
