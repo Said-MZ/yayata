@@ -1,2 +1,97 @@
-# clicktodo
-Mouse-first interactive todo list for the terminal, in Rust
+# yayata
+
+Yet another yata: a todo app for the terminal. Mouse first, vim keys second. Written in Rust with [ratatui](https://ratatui.rs).
+
+![yayata demo: add, check, edit, drag to reorder, theme switch, undo](docs/demo.gif)
+
+![yayata with the tokyonight theme](docs/screenshot.svg)
+
+<sub>Rendered from the real UI by `cargo run --example screenshot`. A [gruvbox](docs/screenshot-gruvbox.svg) version is in `docs/`.</sub>
+
+## Install and run
+
+Homebrew (macOS arm64 and Intel, Linux x86_64 and arm64):
+
+```sh
+brew install Said-MZ/tap/yayata
+yayata
+```
+
+From source (needs Rust 1.88+):
+
+```sh
+cargo install --path .
+```
+
+Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icons.preset = "unicode"` or `"ascii"`. Themes use truecolor. In tmux, enable the mouse with `set -g mouse on`.
+
+## Mouse
+
+| Do this | To get this |
+| --- | --- |
+| Click the checkbox | Check or uncheck |
+| Click `+ Add todo` (or the Add button) | Add. Enter adds and keeps the box open. Esc stops. |
+| Double-click the text, or click the pencil | Edit inline. Enter or a click elsewhere saves. Esc cancels. |
+| Click the cross | Delete (undo with `u` or the Undo button) |
+| Drag the handle or the text | Reorder (one undo step) |
+| Mouse wheel | Scroll. Over the tabs it switches list. |
+| Click a tab, `+` tab | Switch list, new list |
+| Double-click a tab / right-click a tab | Rename / delete the list |
+| Bottom buttons | Add, Undo, Redo, Theme, Help, Quit |
+
+## Keyboard (defaults)
+
+`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` move the todo up/down, `tab`/`l` and `backtab`/`h` switch list, `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
+
+## Data
+
+Todos are stored as JSON in `~/.local/share/yayata/todos.json` (`$XDG_DATA_HOME` is honored, or set `$YAYATA_DATA`). The file is saved after every change. Undo history lives only in memory.
+
+## Config
+
+File: `~/.config/yayata/config.toml` (`$XDG_CONFIG_HOME` is honored, or set `$YAYATA_CONFIG`). All keys are optional. See the full commented [config.example.toml](config.example.toml). A syntax error stops the app with a message. A bad value (unknown theme, bad color, unparsable key) is shown as a warning in the status line and the default is used.
+
+```toml
+theme = "catppuccin"          # tokyonight | catppuccin | gruvbox | nord | dracula | rosepine
+
+[colors]                      # override any color of the theme, as #rrggbb
+accent = "#ff9e64"
+
+[icons]
+preset = "unicode"            # nerd | unicode | ascii
+delete = "󰆴"                  # override single icons
+
+[layout]
+border = "double"             # rounded | plain | double | thick
+show_buttons = true
+padding = 2
+
+[keys]                        # an entry replaces the default keys of that action
+quit = ["q", "ctrl+q"]
+down = ["j", "down", "n"]
+```
+
+Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
+
+## Develop
+
+```sh
+cargo test                                          # model, config, headless UI/mouse tests, CLI tests
+cargo llvm-cov --fail-under-lines 90                # coverage gate used in CI (needs cargo-llvm-cov)
+cargo run --example screenshot -- gruvbox out.svg   # render a theme to SVG
+# re-record the demo GIF (real binary, scripted mouse clicks; needs python3 and agg):
+python3 docs/demo/record.py target/release/yayata docs/demo/demo.cast
+agg --font-size 16 --fps-cap 20 docs/demo/demo.cast docs/demo.gif
+```
+
+Layout: `model` (todos, undo, JSON, no UI), `config/` (theme, icons, key map), `app/` (state, mouse, keys, inline editor), `ui/` (drawing only). The lint set is `clippy::pedantic` (see `Cargo.toml`); CI runs it with `-D warnings`.
+
+Releases are built by [cargo-dist](https://opensource.axo.dev/cargo-dist/) when a version tag is pushed. Maintainer steps: [docs/releasing.md](docs/releasing.md).
+
+Design notes on the UX choices: [docs/ux-notes.md](docs/ux-notes.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

@@ -1,0 +1,158 @@
+//! Mouse handling: click, double-click, drag-to-reorder, wheel.
+use super::{App, Drag, EditKind, Target};
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use std::time::{Duration, Instant};
+
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const SCROLL_STEP: usize = 3;
+
+#[derive(Clone, Copy)]
+enum Wheel {
+    Up,
+    Down,
+}
+
+impl App {
+    pub fn on_mouse(&mut self, event: MouseEvent) {
+        self.next_event();
+        let target = self.hits.at(event.column, event.row);
+        match event.kind {
+            MouseEventKind::Moved => self.hover = target,
+            // The wheel must not scroll the list behind the help overlay.
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.show_help => {}
+            MouseEventKind::ScrollUp => self.scroll(Wheel::Up, target),
+            MouseEventKind::ScrollDown => self.scroll(Wheel::Down, target),
+            MouseEventKind::Down(MouseButton::Left) => self.click(target, event.column),
+            MouseEventKind::Down(MouseButton::Right) => self.right_click(target),
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.row),
+            MouseEventKind::Up(MouseButton::Left) => self.drag = None,
+            _ => {}
+        }
+        self.autosave();
+    }
+
+    /// Wheel over the tabs switches list; anywhere else it scrolls the todos.
+    fn scroll(&mut self, wheel: Wheel, target: Option<Target>) {
+        if matches!(target, Some(Target::Tab(_) | Target::NewTab)) {
+            // finish any inline edit before the list changes under it
+            self.commit_edit();
+            let last = self.store.lists.len() - 1;
+            self.switch_list(match wheel {
+                Wheel::Up => self.list.saturating_sub(1),
+                Wheel::Down => (self.list + 1).min(last),
+            });
+        } else {
+            let total = self.items_len() + 1;
+            match wheel {
+                Wheel::Up => self.view.scroll_up(SCROLL_STEP, total),
+                Wheel::Down => self.view.scroll_down(SCROLL_STEP, total),
+            }
+        }
+        self.hover = target;
+    }
+
+    fn right_click(&mut self, target: Option<Target>) {
+        if self.show_help {
+            self.show_help = false;
+        } else if let Some(Target::Tab(i)) = target {
+            self.commit_edit();
+            self.delete_list(i);
+        }
+    }
+
+    fn is_double_click(&mut self, target: Target) -> bool {
+        let double = self
+            .last_click
+            .is_some_and(|(at, last)| last == target && at.elapsed() < DOUBLE_CLICK);
+        self.last_click = if double {
+            None
+        } else {
+            Some((Instant::now(), target))
+        };
+        double
+    }
+
+    /// A click inside the text being edited moves the cursor instead of ending the edit.
+    fn place_edit_cursor(&mut self, target: Option<Target>, column: u16) -> bool {
+        let (Some(edit), Some((text_x, first)), Some(target)) =
+            (self.edit.as_mut(), self.edit_pos, target)
+        else {
+            return false;
+        };
+        let inside = matches!(
+            (edit.kind, target),
+            (EditKind::Todo(i), Target::Text(j)) if i == j
+        ) || matches!((edit.kind, target), (EditKind::NewTodo, Target::AddRow));
+        if inside {
+            edit.set_cursor_at_column(first, usize::from(column.saturating_sub(text_x)));
+        }
+        inside
+    }
+
+    fn click(&mut self, target: Option<Target>, column: u16) {
+        if self.show_help {
+            self.show_help = false;
+            return;
+        }
+        if self.place_edit_cursor(target, column) {
+            return;
+        }
+        // Clicking anywhere else finishes an inline edit (like blur in a GUI).
+        self.commit_edit();
+        let Some(target) = target else { return };
+        let double = self.is_double_click(target);
+        match target {
+            Target::Tab(i) if double => {
+                self.start_edit(EditKind::RenameList(i));
+            }
+            Target::Tab(i) => self.switch_list(i),
+            Target::NewTab => self.start_edit(EditKind::NewList),
+            Target::Check(i) => {
+                self.sel = i;
+                self.store.toggle(self.list, i);
+            }
+            Target::Text(i) if double => {
+                self.sel = i;
+                self.start_edit(EditKind::Todo(i));
+            }
+            Target::Handle(i) | Target::Text(i) => {
+                self.sel = i;
+                self.drag = Some(Drag {
+                    moved: false,
+                    y: None,
+                });
+            }
+            Target::EditBtn(i) => {
+                self.sel = i;
+                self.start_edit(EditKind::Todo(i));
+            }
+            Target::Del(i) => {
+                self.sel = i;
+                self.delete_sel();
+            }
+            Target::AddRow => self.start_edit(EditKind::NewTodo),
+            Target::Btn(button) => self.press(button),
+        }
+    }
+
+    pub(super) fn drag_to(&mut self, y: u16) {
+        let todos = self.items_len();
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        drag.y = Some(y);
+        if todos == 0 {
+            return;
+        }
+        self.view.autoscroll(y, todos);
+        let to = self.view.row_at(y).min(todos - 1);
+        if to != self.sel {
+            if !drag.moved {
+                self.store.begin_group(); // the whole drag is one undo step
+                drag.moved = true;
+            }
+            self.store.move_item_in_group(self.list, self.sel, to);
+            self.sel = to;
+        }
+    }
+}

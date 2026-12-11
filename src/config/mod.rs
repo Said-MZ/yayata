@@ -1,0 +1,292 @@
+//! TOML config: theme + color overrides, icons, layout, keybindings.
+mod icons;
+mod keys;
+mod theme;
+
+pub use icons::Icons;
+pub use keys::{Action, Binding, KeyMap, parse_key};
+pub use theme::{THEMES, Theme, parse_color};
+
+use ratatui::widgets::BorderType;
+use serde::Deserialize;
+use std::{collections::HashMap, io, path::Path};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read config: {0}")]
+    Io(#[from] io::Error),
+    #[error("config syntax error: {0}")]
+    Syntax(#[from] toml::de::Error),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub border: BorderType,
+    pub show_buttons: bool,
+    pub show_help_hint: bool,
+    pub padding: u16,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout {
+            border: BorderType::Rounded,
+            show_buttons: true,
+            show_help_hint: true,
+            padding: 1,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub theme_name: String,
+    pub theme: Theme,
+    pub icons: Icons,
+    pub layout: Layout,
+    pub keys: KeyMap,
+    /// Non-fatal problems found while reading the config (shown in the status line).
+    pub warnings: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Raw {
+    theme: Option<String>,
+    colors: HashMap<String, String>,
+    icons: HashMap<String, String>,
+    layout: RawLayout,
+    keys: HashMap<String, Vec<String>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawLayout {
+    border: Option<String>,
+    show_buttons: Option<bool>,
+    show_help_hint: Option<bool>,
+    padding: Option<u16>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config::from_raw(&Raw::default())
+    }
+}
+
+impl Config {
+    /// Read the config file; a missing file gives the defaults.
+    ///
+    /// # Errors
+    /// Fails on an unreadable file or invalid TOML syntax.
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Config::from_toml(&text),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Syntax errors are fatal; unknown names/colors/keys become warnings with defaults kept.
+    ///
+    /// # Errors
+    /// Fails when `text` is not valid TOML.
+    pub fn from_toml(text: &str) -> Result<Config, ConfigError> {
+        Ok(Config::from_raw(&toml::from_str(text)?))
+    }
+
+    fn from_raw(raw: &Raw) -> Config {
+        let mut warnings = vec![];
+        let (theme_name, theme) = pick_theme(raw, &mut warnings);
+        let layout = build_layout(&raw.layout, &mut warnings);
+        Config {
+            theme_name,
+            theme,
+            icons: build_icons(&raw.icons, &mut warnings),
+            layout,
+            keys: KeyMap::new(&raw.keys, &mut warnings),
+            warnings,
+        }
+    }
+
+    pub fn set_theme(&mut self, name: &str) {
+        if let Some(theme) = Theme::builtin(name) {
+            self.theme = theme;
+            self.theme_name = name.into();
+        }
+    }
+}
+
+fn pick_theme(raw: &Raw, warnings: &mut Vec<String>) -> (String, Theme) {
+    let wanted = raw.theme.as_deref().unwrap_or("tokyonight");
+    let (name, mut theme) = if let Some(theme) = Theme::builtin(wanted) {
+        (wanted, theme)
+    } else {
+        warnings.push(format!("unknown theme '{wanted}', using tokyonight"));
+        ("tokyonight", Theme::default())
+    };
+    for (key, value) in &raw.colors {
+        match parse_color(value) {
+            None => warnings.push(format!("colors.{key}: '{value}' is not #rrggbb")),
+            Some(color) if !theme.set(key, color) => {
+                warnings.push(format!("unknown color '{key}'"));
+            }
+            Some(_) => {}
+        }
+    }
+    (name.to_string(), theme)
+}
+
+fn build_icons(raw: &HashMap<String, String>, warnings: &mut Vec<String>) -> Icons {
+    let preset = raw.get("preset").map_or("nerd", String::as_str);
+    let mut icons = Icons::preset(preset).unwrap_or_else(|| {
+        warnings.push(format!("icons.preset '{preset}' unknown, using nerd"));
+        Icons::default()
+    });
+    for (key, value) in raw.iter().filter(|(k, _)| *k != "preset") {
+        if !icons.set(key, value) {
+            warnings.push(format!("unknown icon '{key}'"));
+        }
+    }
+    icons
+}
+
+fn build_layout(raw: &RawLayout, warnings: &mut Vec<String>) -> Layout {
+    let defaults = Layout::default();
+    let border = match raw.border.as_deref() {
+        None | Some("rounded") => BorderType::Rounded,
+        Some("plain") => BorderType::Plain,
+        Some("double") => BorderType::Double,
+        Some("thick") => BorderType::Thick,
+        Some(other) => {
+            warnings.push(format!("layout.border '{other}' unknown, using rounded"));
+            BorderType::Rounded
+        }
+    };
+    Layout {
+        border,
+        show_buttons: raw.show_buttons.unwrap_or(defaults.show_buttons),
+        show_help_hint: raw.show_help_hint.unwrap_or(defaults.show_help_hint),
+        padding: raw.padding.unwrap_or(defaults.padding).min(4),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    #[test]
+    fn defaults_load_with_no_warnings() {
+        let c = Config::default();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.theme_name, "tokyonight");
+        assert_eq!(c.layout, Layout::default());
+    }
+
+    #[test]
+    fn every_builtin_theme_exists() {
+        for t in THEMES {
+            assert!(Theme::builtin(t).is_some(), "{t}");
+        }
+    }
+
+    #[test]
+    fn overrides_and_bad_values_warn() {
+        let c = Config::from_toml(
+            "theme='gruvbox'\n[colors]\naccent='#ff0000'\nbg='red'\nnope='#000000'\n[icons]\npreset='ascii'\ndelete='X'\n[layout]\nborder='thick'\npadding=99",
+        )
+        .unwrap();
+        assert_eq!(c.theme.accent, Color::Rgb(255, 0, 0));
+        assert_eq!(c.theme.bg, Theme::builtin("gruvbox").unwrap().bg);
+        assert_eq!(c.icons.checked, "[x]");
+        assert_eq!(c.icons.delete, "X");
+        assert_eq!(c.layout.border, BorderType::Thick);
+        assert_eq!(c.layout.padding, 4);
+        assert_eq!(c.warnings.len(), 2);
+    }
+
+    #[test]
+    fn syntax_errors_are_errors_and_unknown_theme_falls_back() {
+        assert!(matches!(
+            Config::from_toml("theme = "),
+            Err(ConfigError::Syntax(_))
+        ));
+        let c = Config::from_toml("theme='zzz'").unwrap();
+        assert_eq!(c.theme_name, "tokyonight");
+        assert_eq!(c.warnings.len(), 1);
+    }
+
+    #[test]
+    fn parse_color_requires_hash_and_six_digits() {
+        assert_eq!(parse_color("#00ff7f"), Some(Color::Rgb(0, 255, 127)));
+        assert_eq!(parse_color("00ff7f"), None);
+        assert_eq!(parse_color("#fff"), None);
+    }
+
+    #[test]
+    fn user_key_overrides_flow_into_the_keymap() {
+        let c = Config::from_toml("[keys]\nquit = [\"Q\"]").unwrap();
+        assert_eq!(c.keys.bindings(Action::Quit)[0].text, "Q");
+    }
+
+    #[test]
+    fn missing_file_gives_defaults_and_unreadable_path_errors() {
+        let dir = std::env::temp_dir().join(format!("yayata-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = Config::load(&dir.join("none.toml")).unwrap();
+        assert_eq!(missing.theme_name, "tokyonight");
+        let file = dir.join("c.toml");
+        std::fs::write(&file, "theme='nord'").unwrap();
+        assert_eq!(Config::load(&file).unwrap().theme_name, "nord");
+        // a directory cannot be read as a file
+        assert!(matches!(Config::load(&dir), Err(ConfigError::Io(_))));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unknown_icon_preset_icon_and_border_warn() {
+        let c = Config::from_toml("[icons]\npreset='emoji'\nnope='x'\n[layout]\nborder='wavy'")
+            .unwrap();
+        assert_eq!(c.warnings.len(), 3, "{:?}", c.warnings);
+        assert_eq!(c.icons, Icons::default());
+        assert_eq!(c.layout.border, BorderType::Rounded);
+    }
+
+    #[test]
+    fn every_border_name_maps() {
+        for (name, border) in [
+            ("plain", BorderType::Plain),
+            ("double", BorderType::Double),
+            ("thick", BorderType::Thick),
+            ("rounded", BorderType::Rounded),
+        ] {
+            let c = Config::from_toml(&format!("[layout]\nborder='{name}'")).unwrap();
+            assert_eq!(c.layout.border, border);
+        }
+    }
+
+    #[test]
+    fn set_theme_switches_known_themes_only() {
+        let mut c = Config::default();
+        c.set_theme("gruvbox");
+        assert_eq!(c.theme_name, "gruvbox");
+        c.set_theme("nope");
+        assert_eq!(c.theme_name, "gruvbox");
+    }
+
+    #[test]
+    fn all_invalid_keys_fall_back_to_defaults_but_empty_list_unbinds() {
+        let c = Config::from_toml("[keys]\nquit=['nokey']\nundo=[]").unwrap();
+        assert_eq!(
+            c.keys.bindings(Action::Quit)[0].text,
+            "q",
+            "defaults restored"
+        );
+        assert!(
+            c.keys.bindings(Action::Undo).is_empty(),
+            "explicit empty list unbinds"
+        );
+        assert!(c.warnings.iter().any(|w| w.contains("using defaults")));
+    }
+}
