@@ -1,0 +1,19 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for cargo-dist (https://opensource.axo.dev/cargo-dist/)
+[dist]
+# The preferred cargo-dist version to use in CI
+cargo-dist-version = "0.34.0"
+# CI backends to support
+ci = "github"
+# The installers to generate for each app
+installers = ["homebrew"]
+# A GitHub repo to push Homebrew formulas to: brew install Said-MZ/tap/yayata
+tap = "Said-MZ/homebrew-tap"
+# Target platforms to build apps for (Rust target-triple syntax)
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+# Publish jobs to run in CI
+publish-jobs = ["homebrew"]
+# Which actions to run on pull requests (the plan job only checks the release would build)
+pr-run-mode = "plan"

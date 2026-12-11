@@ -10,9 +10,17 @@ Yet another yata: a todo app for the terminal. Mouse first, vim keys second. Wri
 
 ## Install and run
 
+Homebrew (macOS arm64 and Intel, Linux x86_64 and arm64):
+
 ```sh
-cargo install --path .   # needs Rust 1.88+
+brew install Said-MZ/tap/yayata
 yayata
+```
+
+From source (needs Rust 1.88+):
+
+```sh
+cargo install --path .
 ```
 
 Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icons.preset = "unicode"` or `"ascii"`. Themes use truecolor. In tmux, enable the mouse with `set -g mouse on`.
@@ -77,5 +85,7 @@ agg --font-size 16 --fps-cap 20 docs/demo/demo.cast docs/demo.gif
 ```
 
 Layout: `model` (todos, undo, JSON, no UI), `config/` (theme, icons, key map), `app/` (state, mouse, keys, inline editor), `ui/` (drawing only). The lint set is `clippy::pedantic` (see `Cargo.toml`); CI runs it with `-D warnings`.
+
+Releases are built by [cargo-dist](https://opensource.axo.dev/cargo-dist/) when a version tag is pushed. Maintainer steps: [docs/releasing.md](docs/releasing.md).
 
 Design notes on the UX choices: [docs/ux-notes.md](docs/ux-notes.md).

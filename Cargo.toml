@@ -2,6 +2,10 @@
 name = "yayata"
 version = "0.1.0"
 edition = "2024"
+description = "A mouse-first todo app for the terminal"
+repository = "https://github.com/Said-MZ/yayata"
+homepage = "https://github.com/Said-MZ/yayata#readme"
+readme = "README.md"
 
 [dependencies]
 anyhow = "1.0.105"
@@ -14,3 +18,8 @@ unicode-width = "0.2.3"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+
+# The profile cargo-dist builds release binaries with.
+[profile.dist]
+inherits = "release"
+lto = "thin"
