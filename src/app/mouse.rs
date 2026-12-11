@@ -1,5 +1,5 @@
-//! Mouse handling: click, double-click, drag-to-reorder, wheel.
-use super::{App, Drag, EditKind, Target};
+//! Mouse handling: click, double-click, drag-to-reorder (todos and tabs), wheel.
+use super::{App, Drag, EditKind, TabDrag, Target};
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::{Duration, Instant};
 
@@ -25,8 +25,11 @@ impl App {
             MouseEventKind::ScrollDown => self.scroll(Wheel::Down, target),
             MouseEventKind::Down(MouseButton::Left) => self.click(target, event.column),
             MouseEventKind::Down(MouseButton::Right) => self.right_click(target),
+            MouseEventKind::Drag(MouseButton::Left) if self.tab_drag.is_some() => {
+                self.tab_drag_to(event.column);
+            }
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.row),
-            MouseEventKind::Up(MouseButton::Left) => self.drag = None,
+            MouseEventKind::Up(MouseButton::Left) => self.release(),
             _ => {}
         }
         self.autosave();
@@ -121,7 +124,10 @@ impl App {
             Target::Tab(i) if double => {
                 self.start_edit(EditKind::RenameList(i));
             }
-            Target::Tab(i) => self.switch_list(i),
+            Target::Tab(i) => {
+                self.switch_list(i);
+                self.tab_drag = Some(TabDrag { from: i, gap: None });
+            }
             Target::NewTab => self.start_edit(EditKind::NewList),
             Target::Check(i) => {
                 self.sel = i;
@@ -148,6 +154,31 @@ impl App {
             Target::AddRow => self.start_edit(EditKind::NewTodo),
             Target::Btn(button) => self.press(button),
             Target::ConfirmDelete | Target::ConfirmCancel => {} // only exist while the prompt is open
+        }
+    }
+
+    /// The pointer is over the gap after as many tabs as lie left of it.
+    fn tab_drag_to(&mut self, column: u16) {
+        let gap = self
+            .hits
+            .iter()
+            .filter(|(rect, target)| {
+                matches!(target, Target::Tab(_)) && rect.x + rect.width / 2 <= column
+            })
+            .count();
+        if let Some(drag) = self.tab_drag.as_mut() {
+            drag.gap = Some(gap);
+        }
+    }
+
+    /// Button released: end any drag and drop a dragged tab where the bar was.
+    fn release(&mut self) {
+        self.drag = None;
+        if let Some(drag) = self.tab_drag.take()
+            && let Some(to) = drag.target()
+            && self.store.move_list(drag.from, to)
+        {
+            self.list = to;
         }
     }
 

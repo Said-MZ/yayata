@@ -17,6 +17,8 @@ pub enum Action {
     Redo,
     MoveUp,
     MoveDown,
+    MoveListLeft,
+    MoveListRight,
     NextList,
     PrevList,
     NewList,
@@ -27,7 +29,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 20] = [
+    pub const ALL: [Action; 22] = [
         Action::Quit,
         Action::Down,
         Action::Up,
@@ -41,6 +43,8 @@ impl Action {
         Action::Redo,
         Action::MoveUp,
         Action::MoveDown,
+        Action::MoveListLeft,
+        Action::MoveListRight,
         Action::NextList,
         Action::PrevList,
         Action::NewList,
@@ -67,6 +71,8 @@ impl Action {
             Action::Redo => "redo",
             Action::MoveUp => "move_up",
             Action::MoveDown => "move_down",
+            Action::MoveListLeft => "move_list_left",
+            Action::MoveListRight => "move_list_right",
             Action::NextList => "next_list",
             Action::PrevList => "prev_list",
             Action::NewList => "new_list",
@@ -93,6 +99,8 @@ impl Action {
             Action::Redo => "redo",
             Action::MoveUp => "move todo up",
             Action::MoveDown => "move todo down",
+            Action::MoveListLeft => "move list left",
+            Action::MoveListRight => "move list right",
             Action::NextList => "next list",
             Action::PrevList => "previous list",
             Action::NewList => "new list",
@@ -118,6 +126,8 @@ impl Action {
             Action::Redo => &["ctrl+r"],
             Action::MoveUp => &["K", "alt+up"],
             Action::MoveDown => &["J", "alt+down"],
+            Action::MoveListLeft => &["H", "alt+left"],
+            Action::MoveListRight => &["L", "alt+right"],
             Action::NextList => &["tab", "l", "right"],
             Action::PrevList => &["backtab", "h", "left"],
             Action::NewList => &["n"],

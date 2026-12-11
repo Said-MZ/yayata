@@ -959,3 +959,88 @@ fn right_click_on_a_todo_while_naming_a_list_asks_about_that_todo() {
     h.click(Target::ConfirmDelete);
     assert_eq!(h.texts(), ["a"]);
 }
+
+fn list_names(h: &H) -> Vec<String> {
+    h.app.store.lists.iter().map(|l| l.name.clone()).collect()
+}
+
+fn three_lists() -> H {
+    let mut h = harness(&["a"]);
+    h.app.store.add_list("Home");
+    h.draw();
+    h
+}
+
+#[test]
+fn drag_tab_shows_a_drop_bar_and_moves_the_list_on_release() {
+    let mut h = three_lists();
+    let from = h.at(Target::Tab(0));
+    let last = h.at(Target::Tab(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    assert!(!h.screen().contains('┃'), "no bar before the pointer moves");
+    h.mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        (last.0 + 5, last.1),
+    );
+    assert!(h.screen().contains('┃'), "bar marks the landing gap");
+    assert_eq!(list_names(&h), ["Inbox", "Work", "Home"], "not moved yet");
+    h.mouse(MouseEventKind::Up(MouseButton::Left), (last.0 + 5, last.1));
+    assert_eq!(list_names(&h), ["Work", "Home", "Inbox"]);
+    assert_eq!(h.app.list, 2, "the dragged list stays active");
+    assert!(!h.screen().contains('┃'));
+    h.key(KeyCode::Char('u'));
+    assert_eq!(list_names(&h), ["Inbox", "Work", "Home"]);
+}
+
+#[test]
+fn drag_tab_backwards_and_onto_itself() {
+    let mut h = three_lists();
+    let from = h.at(Target::Tab(2));
+    let first = h.at(Target::Tab(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        (first.0 - 3, first.1),
+    );
+    h.mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        (first.0 - 3, first.1),
+    );
+    assert_eq!(list_names(&h), ["Home", "Inbox", "Work"]);
+    // dropping on its own place changes nothing and shows no bar
+    let own = h.at(Target::Tab(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), own);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), (own.0 + 1, own.1));
+    assert!(!h.screen().contains('┃'));
+    h.mouse(MouseEventKind::Up(MouseButton::Left), own);
+    assert_eq!(list_names(&h), ["Home", "Inbox", "Work"]);
+}
+
+#[test]
+fn a_key_cancels_a_tab_drag() {
+    let mut h = three_lists();
+    let from = h.at(Target::Tab(0));
+    let last = h.at(Target::Tab(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), last);
+    h.key(KeyCode::Esc);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), last);
+    assert_eq!(list_names(&h), ["Inbox", "Work", "Home"]);
+}
+
+#[test]
+fn shift_h_and_l_move_the_active_list() {
+    let mut h = three_lists();
+    let shift = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT);
+    h.app.on_key(shift('L'));
+    assert_eq!(list_names(&h), ["Work", "Inbox", "Home"]);
+    assert_eq!(h.app.list, 1);
+    h.app.on_key(shift('H'));
+    h.app.on_key(shift('H'));
+    assert_eq!(
+        list_names(&h),
+        ["Inbox", "Work", "Home"],
+        "H stops at the left end"
+    );
+    assert_eq!(h.app.list, 0);
+}

@@ -298,6 +298,18 @@ impl Store {
         true
     }
 
+    /// Move list `from` to index `to` as one undo step.
+    pub fn move_list(&mut self, from: usize, to: usize) -> bool {
+        let n = self.lists.len();
+        if from >= n || to >= n || from == to {
+            return false;
+        }
+        self.snapshot();
+        let list = self.lists.remove(from);
+        self.lists.insert(to, list);
+        true
+    }
+
     /// The last list cannot be deleted.
     pub fn delete_list(&mut self, list: usize) -> bool {
         if self.lists.len() <= 1 || list >= self.lists.len() {
@@ -398,6 +410,19 @@ mod tests {
         assert_eq!(s.history.undo.len(), before + 1);
         s.undo();
         assert_eq!(texts(&s), ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn move_list_reorders_and_undoes() {
+        let mut s = store();
+        s.add_list("B");
+        s.add_list("C");
+        let names = |s: &Store| s.lists.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+        assert!(s.move_list(0, 2));
+        assert_eq!(names(&s), ["B", "C", "A"]);
+        assert!(!s.move_list(1, 1) && !s.move_list(3, 0) && !s.move_list(0, 3));
+        assert!(s.undo());
+        assert_eq!(names(&s), ["A", "B", "C"]);
     }
 
     #[test]

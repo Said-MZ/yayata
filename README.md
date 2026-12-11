@@ -36,12 +36,13 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 | Drag the handle or the text | Reorder (one undo step) |
 | Mouse wheel | Scroll. Over the tabs it switches list. |
 | Click a tab, `+` tab | Switch list, new list |
+| Drag a tab | Reorder lists. A bar between tabs shows where it lands. Release to drop, any key cancels. |
 | Double-click a tab / right-click a tab | Rename / delete the list (asks first) |
 | Bottom buttons | Add, Undo, Redo, Theme, Help, Quit |
 
 ## Keyboard (defaults)
 
-`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` move the todo up/down, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
+`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` move the todo up/down, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
 
 ## Data
 
@@ -73,7 +74,7 @@ down = ["j", "down", "n"]
 
 Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$YAYATA_THEMES`) with the twelve color keys below, each as `"#rrggbb"`, then set `theme = "mytheme"`. Copy one of the [built-in themes](themes) as a start. A missing or bad key shows a warning naming the file and key. The `t` key cycles the built-in themes only.
 
-Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
+Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
 
 ## Develop
 

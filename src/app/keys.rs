@@ -7,6 +7,7 @@ impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
         self.next_event();
         self.drag = None; // a lost mouse-up must not leave a drag stuck
+        self.tab_drag = None; // any key also cancels a tab drag
         if self.confirm.is_some() {
             self.confirm_key(key);
         } else if self.edit.is_some() {
@@ -65,6 +66,8 @@ impl App {
             Action::Redo => self.redo(),
             Action::MoveUp => self.move_sel(sel.checked_sub(1)),
             Action::MoveDown => self.move_sel(Some(sel + 1)),
+            Action::MoveListLeft => self.move_tab(list.checked_sub(1)),
+            Action::MoveListRight => self.move_tab(Some(list + 1)),
             Action::NextList => self.switch_list((list + 1) % self.store.lists.len()),
             Action::PrevList => {
                 self.switch_list((list + self.store.lists.len() - 1) % self.store.lists.len());
@@ -77,6 +80,14 @@ impl App {
         }
         if self.edit.is_none() {
             self.view.show_row(self.sel); // an opened editor already scrolled itself into view
+        }
+    }
+
+    fn move_tab(&mut self, to: Option<usize>) {
+        if let Some(to) = to
+            && self.store.move_list(self.list, to)
+        {
+            self.list = to;
         }
     }
 

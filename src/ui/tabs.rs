@@ -18,6 +18,8 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
+    let drag = app.tab_drag().filter(|d| d.gap.is_some());
+    let mut gaps = vec![]; // screen x of the gap before each tab, then after the last one
     let mut x = inner.x + 1;
     for (i, list) in app.store.lists.iter().enumerate() {
         let renaming = app
@@ -34,7 +36,14 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
         if x + label_width > inner.right() {
             break; // shortcut: no tab overflow scrolling; the wheel over the tabs still switches lists
         }
-        let style = if i == app.list {
+        gaps.push(x - 1);
+        let style = if drag.is_some_and(|d| d.from == i) {
+            // the lifted tab: dimmed so the bar shows where it will land
+            Style::new()
+                .bg(theme.select)
+                .fg(theme.accent)
+                .add_modifier(Modifier::UNDERLINED)
+        } else if i == app.list {
             Style::new()
                 .bg(theme.accent)
                 .fg(theme.bar)
@@ -52,7 +61,24 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
         out.hit(rect, Target::Tab(i));
         x += label_width + 1;
     }
+    gaps.push(x - 1);
+    draw_drop_bar(frame, app, &gaps, inner.y);
     draw_new_tab(frame, app, x, inner, out);
+}
+
+/// A bold bar in the gap where the dragged tab would land.
+fn draw_drop_bar(frame: &mut Frame, app: &App, gaps: &[u16], y: u16) {
+    let theme = app.cfg.theme;
+    if let Some(drag) = app.tab_drag()
+        && drag.target().is_some()
+        && let Some(&x) = drag.gap.and_then(|gap| gaps.get(gap))
+    {
+        let style = Style::new()
+            .bg(theme.bg)
+            .fg(theme.accent2)
+            .add_modifier(Modifier::BOLD);
+        frame.buffer_mut().set_string(x, y, "┃", style);
+    }
 }
 
 /// The "+" tab; while a new list is being named it becomes the input box.
