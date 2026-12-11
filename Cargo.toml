@@ -2,6 +2,7 @@
 name = "yayata"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "A mouse-first todo app for the terminal"
 repository = "https://github.com/Said-MZ/yayata"
 homepage = "https://github.com/Said-MZ/yayata#readme"

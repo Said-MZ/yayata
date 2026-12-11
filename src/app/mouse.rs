@@ -14,6 +14,7 @@ enum Wheel {
 
 impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
+        self.next_event();
         let target = self.hits.at(event.column, event.row);
         match event.kind {
             MouseEventKind::Moved => self.hover = target,

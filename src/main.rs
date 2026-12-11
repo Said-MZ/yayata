@@ -59,13 +59,8 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn run() -> Result<()> {
-    if std::env::args().any(|a| a == "-h" || a == "--help") {
-        println!("{HELP}");
-        return Ok(());
-    }
-    let mut app = load_app()?;
-
+/// Run the UI. The terminal guard drops when this returns, before the caller prints anything.
+fn run_tui(app: &mut App) -> Result<()> {
     let mut term = ratatui::init();
     let _guard = TerminalGuard;
     // A panic hook also turns off mouse capture; ratatui's own hook only resets the screen.
@@ -76,9 +71,19 @@ fn run() -> Result<()> {
     }));
     execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)
         .context("cannot enable mouse support")?;
-    event_loop(&mut term, &mut app).context("terminal error")?;
-    if app.has_unsaved() {
-        eprintln!("yayata: unsaved changes were discarded");
+    event_loop(&mut term, app).context("terminal error")
+}
+
+fn run() -> Result<()> {
+    if std::env::args().any(|a| a == "-h" || a == "--help") {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let mut app = load_app()?;
+    run_tui(&mut app)?;
+    // Printed on the normal screen: inside the alternate screen it would vanish on restore.
+    if let Some(notice) = app.exit_notice() {
+        eprintln!("yayata: {notice}");
     }
     Ok(())
 }

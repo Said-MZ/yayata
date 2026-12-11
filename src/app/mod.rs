@@ -156,7 +156,9 @@ pub struct App {
     drag: Option<Drag>,
     last_click: Option<(Instant, Target)>,
     undo_focus: Option<usize>,
-    discard_unsaved: bool,
+    /// Counts input events; lets a quit warning apply to the very next event only.
+    events: u64,
+    quit_warned_at: Option<u64>,
     saver: Saver,
 }
 
@@ -182,7 +184,8 @@ impl App {
             drag: None,
             last_click: None,
             undo_focus: None,
-            discard_unsaved: false,
+            events: 0,
+            quit_warned_at: None,
             cfg,
         };
         if !app.cfg.warnings.is_empty() {
@@ -255,26 +258,29 @@ impl App {
 
     /// Save after a change. A failure stays flagged and is retried on the next event.
     fn persist(&mut self) -> Result<(), StoreError> {
-        let result = self.saver.flush(&self.store);
-        if result.is_ok() {
-            self.discard_unsaved = false;
-        }
-        result
+        self.saver.flush(&self.store)
     }
 
     /// Event-handler save. A failure is shown, except right after a quit warning (which has its own text).
     fn autosave(&mut self) {
         if let Err(e) = self.persist()
-            && !self.discard_unsaved
+            && self.quit_warned_at != Some(self.events)
         {
             self.flash(format!("save failed (will retry): {e}"));
         }
     }
 
-    /// True when quitting now would lose changes that could not be saved.
+    /// Count one input event (see `quit_now`).
+    fn next_event(&mut self) {
+        self.events += 1;
+    }
+
+    /// Text to print after the terminal is restored when changes could not be saved.
     #[must_use]
-    pub fn has_unsaved(&self) -> bool {
-        self.saver.is_dirty(&self.store)
+    pub fn exit_notice(&self) -> Option<&'static str> {
+        self.saver
+            .is_dirty(&self.store)
+            .then_some("unsaved changes were discarded")
     }
 
     fn switch_list(&mut self, i: usize) {
@@ -335,14 +341,15 @@ impl App {
     }
 
     /// Quit keeps an open inline edit (same rule as blur-to-commit) and flushes the save.
-    /// If the save fails, the first quit stays open and says why; a second quit discards.
+    /// If the save fails, the first quit stays open and says why. Only an immediately
+    /// following quit discards; any other event in between brings the warning back.
     fn quit_now(&mut self) {
         self.commit_edit();
         self.drag = None;
         if let Err(e) = self.persist()
-            && !self.discard_unsaved
+            && self.quit_warned_at != self.events.checked_sub(1)
         {
-            self.discard_unsaved = true;
+            self.quit_warned_at = Some(self.events);
             self.flash(format!("not saved: {e} - quit again to discard"));
             return;
         }

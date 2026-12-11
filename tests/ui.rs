@@ -475,7 +475,7 @@ fn quit_with_failed_save_stays_open_then_second_quit_discards() {
     std::fs::write(&blocker, "file").unwrap();
     let mut h = harness_saving(&["a"], blocker.join("t.json"));
     h.click(Target::Check(0));
-    assert!(h.app.has_unsaved());
+    assert_eq!(h.app.exit_notice(), Some("unsaved changes were discarded"));
     h.key(KeyCode::Char('q'));
     assert!(!h.app.quit, "first quit keeps the app open");
     assert!(
@@ -738,4 +738,39 @@ fn disabled_buttons_do_not_look_active_and_config_warnings_show() {
 fn zero_lists_store_still_gets_one_list() {
     let store = Store::new(vec![]);
     assert_eq!(store.lists.len(), 1);
+}
+
+#[test]
+fn quit_warning_comes_back_after_any_other_event() {
+    let dir = tmp("stale");
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("sub");
+    std::fs::write(&blocker, "file").unwrap();
+    let mut h = harness_saving(&["a", "b"], blocker.join("t.json"));
+    h.click(Target::Check(0));
+    h.key(KeyCode::Char('q'));
+    assert!(!h.app.quit, "first quit warns");
+    h.click(Target::Check(1)); // more unsaved work after the warning
+    h.key(KeyCode::Char('q'));
+    assert!(
+        !h.app.quit,
+        "the old warning must not count for a later quit"
+    );
+    assert!(
+        h.app
+            .msg
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("quit again to discard")
+    );
+    h.key(KeyCode::Char('q'));
+    assert!(h.app.quit, "two quits in a row still discard");
+}
+
+#[test]
+fn exit_notice_is_none_when_everything_is_saved() {
+    let mut h = harness_saving(&["a"], tmp("clean").join("t.json"));
+    h.click(Target::Check(0));
+    assert_eq!(h.app.exit_notice(), None);
 }

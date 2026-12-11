@@ -5,6 +5,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
+        self.next_event();
         self.drag = None; // a lost mouse-up must not leave a drag stuck
         if self.edit.is_some() {
             self.edit_key(key);
