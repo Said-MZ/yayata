@@ -77,12 +77,16 @@ pub struct App {
     pub hits: Vec<(Rect, Target)>,
     /// Rows area of the todo list (set by ui), used for drag + scroll math.
     pub rows: Rect,
+    /// Screen x of the editing text and the first visible char (set by ui), for click-to-place-cursor.
+    pub edit_pos: Option<(u16, usize)>,
     pub show_help: bool,
     pub quit: bool,
     pub msg: Option<(String, Instant)>,
     drag: Option<bool>, // Some(moved?)
     last_click: Option<(Instant, Target)>,
     saved_rev: u64,
+    drag_y: u16,
+    undo_focus: Option<usize>,
     data_path: Option<PathBuf>,
 }
 
@@ -91,12 +95,17 @@ const SCROLL_STEP: usize = 3;
 
 impl App {
     pub fn new(store: Store, cfg: Config, data_path: Option<PathBuf>) -> App {
-        let msg = cfg
-            .warnings
-            .first()
-            .map(|w| (format!("config: {w}"), Instant::now()));
+        let msg = (!cfg.warnings.is_empty()).then(|| {
+            (
+                format!("config: {}", cfg.warnings.join("; ")),
+                Instant::now(),
+            )
+        });
         App {
             saved_rev: store.rev,
+            drag_y: 0,
+            undo_focus: None,
+            edit_pos: None,
             store,
             cfg,
             list: 0,
@@ -148,15 +157,26 @@ impl App {
 
     /// Save when the store changed, but not mid-drag (the drop saves once).
     fn persist(&mut self) {
-        if self.store.rev == self.saved_rev || self.drag.is_some() {
+        if self.store.rev == self.saved_rev {
             return;
         }
-        self.saved_rev = self.store.rev;
-        if let Some(p) = self.data_path.clone()
-            && let Err(e) = self.store.save(&p)
-        {
-            self.flash(format!("save failed: {e}"));
+        let Some(p) = self.data_path.clone() else {
+            self.saved_rev = self.store.rev;
+            return;
+        };
+        // Only mark saved on success, so the next event retries a failed save.
+        match self.store.save(&p) {
+            Ok(()) => self.saved_rev = self.store.rev,
+            Err(e) => self.flash(format!("save failed (will retry): {e}")),
         }
+    }
+
+    /// Quit keeps an open inline edit (same rule as blur-to-commit) and flushes the save.
+    fn quit_now(&mut self) {
+        self.commit_edit(false);
+        self.drag = None;
+        self.quit = true;
+        self.persist();
     }
 
     fn switch_list(&mut self, i: usize) {
@@ -238,12 +258,21 @@ impl App {
     }
 
     fn undo(&mut self, redo: bool) {
+        let before = self.store.lists.len();
         let ok = if redo {
             self.store.redo()
         } else {
             self.store.undo()
         };
         let what = if redo { "redo" } else { "undo" };
+        // undoing a list delete brings that list (and the user's view of it) back
+        if ok
+            && !redo
+            && self.store.lists.len() > before
+            && let Some(i) = self.undo_focus.take()
+        {
+            self.switch_list(i.min(self.store.lists.len() - 1));
+        }
         self.flash(if ok {
             what.to_string()
         } else {
@@ -269,7 +298,7 @@ impl App {
             Button::Redo => self.undo(true),
             Button::Theme => self.cycle_theme(),
             Button::Help => self.show_help = true,
-            Button::Quit => self.quit = true,
+            Button::Quit => self.quit_now(),
         }
     }
 
@@ -279,9 +308,12 @@ impl App {
         let t = self.target_at(m.column, m.row);
         match m.kind {
             MouseEventKind::Moved => self.hover = t,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.show_help => {}
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if matches!(t, Some(Target::Tab(_) | Target::NewTab)) {
+                    // finish any inline edit before the list changes under it
+                    self.commit_edit(false);
                     let n = self.store.lists.len();
                     self.switch_list(if up {
                         self.list.saturating_sub(1)
@@ -298,13 +330,14 @@ impl App {
                 }
                 self.hover = t;
             }
-            MouseEventKind::Down(MouseButton::Left) => self.click(t),
+            MouseEventKind::Down(MouseButton::Left) => self.click(t, m.column),
             MouseEventKind::Down(MouseButton::Right) => {
                 if self.show_help {
                     self.show_help = false;
                 } else if let Some(Target::Tab(i)) = t {
                     self.commit_edit(false);
                     if self.store.delete_list(i) {
+                        self.undo_focus = Some(i);
                         self.flash("list deleted - press u or click Undo");
                         self.clamp();
                     } else {
@@ -312,19 +345,34 @@ impl App {
                     }
                 }
             }
-            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(m.row),
+            MouseEventKind::Drag(MouseButton::Left) => {
+                self.drag_y = m.row;
+                self.drag_to(m.row);
+            }
             MouseEventKind::Up(MouseButton::Left) => self.drag = None,
             _ => {}
         }
         self.persist();
     }
 
-    fn click(&mut self, t: Option<Target>) {
+    fn click(&mut self, t: Option<Target>, x: u16) {
         if self.show_help {
             self.show_help = false;
             return;
         }
-        // Clicking anywhere else finishes an inline edit (like blur in a GUI).
+        // A click inside the text being edited moves the cursor; anywhere else it finishes the edit (blur).
+        if let (Some(e), Some((x0, start)), Some(t)) = (self.edit.as_mut(), self.edit_pos, t) {
+            let inside = match (e.kind, t) {
+                (EditKind::Todo(i), Target::Text(j)) => i == j,
+                (EditKind::NewTodo, Target::AddRow) => true,
+                _ => false,
+            };
+            if inside {
+                let col = x.saturating_sub(x0) as usize;
+                e.cur = (start + col).min(e.buf.chars().count());
+                return;
+            }
+        }
         self.commit_edit(false);
         let Some(t) = t else { return };
         match t {
@@ -365,6 +413,29 @@ impl App {
         }
     }
 
+    /// True while a drag is active, so the main loop polls fast enough to auto-scroll.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Timer tick: keep scrolling while the pointer rests above/below the list during a drag.
+    pub fn tick(&mut self) {
+        if self.drag.is_some() && (self.drag_y < self.rows.y || self.drag_y >= self.rows.bottom()) {
+            self.drag_to(self.drag_y);
+            self.persist();
+        }
+    }
+
+    /// Bracketed paste: insert into the open edit, newlines become spaces.
+    pub fn on_paste(&mut self, text: &str) {
+        for c in text.chars() {
+            self.edit_key(KeyEvent::new(
+                KeyCode::Char(if c.is_control() { ' ' } else { c }),
+                KeyModifiers::NONE,
+            ));
+        }
+    }
+
     fn drag_to(&mut self, y: u16) {
         let Some(moved) = self.drag else { return };
         let n = self.items_len();
@@ -393,6 +464,7 @@ impl App {
     // ---------- keyboard ----------
 
     pub fn on_key(&mut self, k: KeyEvent) {
+        self.drag = None; // a lost mouse-up must not leave a drag stuck
         if self.edit.is_some() {
             self.edit_key(k);
         } else if self.show_help {
@@ -409,6 +481,7 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Esc => self.edit = None,
+            KeyCode::Char('c') if ctrl => self.quit_now(),
             KeyCode::Enter => self.commit_edit(true),
             _ => {
                 let e = self.edit.as_mut().unwrap();
@@ -444,7 +517,7 @@ impl App {
         let n = self.items_len();
         let (l, s) = (self.list, self.sel);
         match a {
-            "quit" => self.quit = true,
+            "quit" => self.quit_now(),
             "down" => self.sel = (s + 1).min(n.saturating_sub(1)),
             "up" => self.sel = s.saturating_sub(1),
             "top" => self.sel = 0,
@@ -475,6 +548,7 @@ impl App {
             "rename_list" => self.start_edit(EditKind::RenameList(l)),
             "delete_list" => {
                 if self.store.delete_list(l) {
+                    self.undo_focus = Some(l);
                     self.flash("list deleted - press u or click Undo");
                     self.clamp();
                 } else {

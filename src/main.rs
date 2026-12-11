@@ -1,5 +1,8 @@
 use ratatui::crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyEventKind,
+    },
     execute,
 };
 use std::{io, process::ExitCode, time::Duration};
@@ -25,23 +28,44 @@ fn run() -> Result<(), String> {
     let mut app = App::new(store, cfg, data);
 
     let mut term = ratatui::init();
-    execute!(io::stdout(), EnableMouseCapture).map_err(|e| e.to_string())?;
-    let res = (|| -> io::Result<()> {
+    // Guard restores the terminal on every exit path, including `?` and unwinding panics.
+    let _guard = Restore;
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_modes();
+        prev(info);
+    }));
+    execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste).map_err(|e| e.to_string())?;
+    (|| -> io::Result<()> {
         while !app.quit {
             term.draw(|f| ui::draw(f, &mut app))?;
-            if event::poll(Duration::from_millis(500))? {
+            let wait = if app.dragging() { 60 } else { 500 };
+            if event::poll(Duration::from_millis(wait))? {
                 match event::read()? {
                     Event::Key(k) if k.kind != KeyEventKind::Release => app.on_key(k),
                     Event::Mouse(m) => app.on_mouse(m),
+                    Event::Paste(t) => app.on_paste(&t),
                     _ => {}
                 }
+            } else {
+                app.tick();
             }
         }
         Ok(())
-    })();
-    let _ = execute!(io::stdout(), DisableMouseCapture);
-    ratatui::restore();
-    res.map_err(|e| e.to_string())
+    })()
+    .map_err(|e| e.to_string())
+}
+
+fn restore_modes() {
+    let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+}
+
+struct Restore;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        restore_modes();
+        ratatui::restore();
+    }
 }
 
 fn main() -> ExitCode {

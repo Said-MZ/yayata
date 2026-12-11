@@ -186,6 +186,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     let hover = app.hover;
     let mut hits = vec![];
     let mut cursor = None;
+    let mut edit_pos = None;
     let buf = f.buffer_mut();
 
     for r in 0..rows.height {
@@ -234,6 +235,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
             if adding {
                 let e = edit.as_ref().unwrap();
                 let (s, c) = edit_window(&e.buf, e.cur, text_w.max(1));
+                edit_pos = Some((text_x, e.cur - c as usize));
                 buf.set_style(row, Style::new().bg(t.select));
                 buf.set_string(text_x, y, &s, Style::new().bg(t.select).fg(t.fg));
                 if e.buf.is_empty() {
@@ -284,6 +286,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         if editing_this {
             let e = edit.as_ref().unwrap();
             let (s, c) = edit_window(&e.buf, e.cur, text_w.max(1));
+            edit_pos = Some((text_x, e.cur - c as usize));
             buf.set_style(
                 Rect::new(text_x, y, text_w as u16, 1),
                 Style::new().bg(t.hover),
@@ -322,6 +325,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         hits.push(at(right - dw, dw, Target::Del(idx)));
     }
     app.hits.extend(hits);
+    app.edit_pos = edit_pos;
     if let Some(c) = cursor {
         f.set_cursor_position(c);
     }

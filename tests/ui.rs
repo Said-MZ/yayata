@@ -253,3 +253,178 @@ fn example_config_parses_clean() {
     let c = Config::from_toml(CONFIG_EXAMPLE).unwrap();
     assert!(c.warnings.is_empty(), "{:?}", c.warnings);
 }
+
+// ---- review round 1 regressions ----
+
+fn tmp(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("yayata-ui-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn harness_saving(items: &[&str], path: std::path::PathBuf) -> H {
+    let store = Store::new(vec![
+        List {
+            name: "Inbox".into(),
+            items: items.iter().map(|s| todo(s)).collect(),
+        },
+        List {
+            name: "Work".into(),
+            items: vec![todo("w0"), todo("w1")],
+        },
+    ]);
+    let mut h = H {
+        app: App::new(store, Config::default_config(), Some(path)),
+        term: Terminal::new(TestBackend::new(90, 20)).unwrap(),
+    };
+    h.draw();
+    h
+}
+
+fn saved(path: &std::path::Path) -> Store {
+    Store::load(path).unwrap()
+}
+
+#[test]
+fn wheel_over_tab_during_edit_commits_to_original_list() {
+    let mut h = harness_saving(&["a", "b", "c"], tmp("wheel").join("t.json"));
+    h.click(Target::EditBtn(1));
+    h.type_str("X");
+    let p = h.at(Target::Tab(1));
+    h.mouse(MouseEventKind::ScrollDown, p);
+    assert_eq!(h.app.list, 1);
+    assert!(h.app.edit.is_none());
+    assert_eq!(h.app.store.lists[0].items[1].text, "bX");
+    assert_eq!(
+        h.app.store.lists[1].items[1].text, "w1",
+        "other list untouched"
+    );
+}
+
+#[test]
+fn lost_mouse_up_does_not_block_saves_and_keys_end_the_drag() {
+    let path = tmp("drag").join("t.json");
+    let mut h = harness_saving(&["a", "b", "c"], path.clone());
+    let from = h.at(Target::Handle(0));
+    let to = h.at(Target::Handle(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), to); // mouse-up never arrives
+    assert_eq!(
+        saved(&path).lists[0].items[2].text,
+        "a",
+        "reorder is saved mid-drag"
+    );
+    h.key(KeyCode::Char('d'));
+    assert!(!h.app.dragging());
+    assert_eq!(
+        saved(&path).lists[0].items.len(),
+        2,
+        "later changes still save"
+    );
+}
+
+#[test]
+fn failed_save_is_retried_on_the_next_event() {
+    let dir = tmp("retry");
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("sub");
+    std::fs::write(&blocker, "i am a file").unwrap(); // parent of the data file is a file: save fails
+    let path = blocker.join("t.json");
+    let mut h = harness_saving(&["a"], path.clone());
+    h.click(Target::Check(0));
+    assert!(h.screen().contains("save failed"));
+    std::fs::remove_file(&blocker).unwrap();
+    h.mouse(MouseEventKind::Moved, (0, 0)); // any event: no new change, but the save is still owed
+    assert!(saved(&path).lists[0].items[0].done);
+}
+
+#[test]
+fn quit_keeps_open_edit_and_saves() {
+    let path = tmp("quit").join("t.json");
+    let mut h = harness_saving(&["a"], path.clone());
+    h.click(Target::AddRow);
+    h.type_str("pending");
+    h.click(Target::Btn(Button::Quit)); // blur commits first, then quit
+    assert!(h.app.quit);
+    assert_eq!(saved(&path).lists[0].items[1].text, "pending");
+
+    let path = tmp("quit2").join("t.json");
+    let mut h = harness_saving(&["a"], path.clone());
+    h.click(Target::EditBtn(0));
+    h.type_str("2");
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(h.app.quit);
+    assert_eq!(saved(&path).lists[0].items[0].text, "a2");
+}
+
+#[test]
+fn wheel_is_ignored_behind_help_overlay() {
+    let items: Vec<String> = (0..40).map(|i| format!("i{i}")).collect();
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    h.key(KeyCode::Char('?'));
+    h.mouse(MouseEventKind::ScrollDown, (5, 5));
+    assert_eq!(h.app.offset, 0);
+}
+
+#[test]
+fn click_in_edit_box_moves_cursor_instead_of_committing() {
+    let mut h = harness(&["hello world"]);
+    h.click(Target::EditBtn(0));
+    let (x0, _) = h.app.edit_pos.unwrap();
+    let y = h.at(Target::Text(0)).1;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (x0 + 5, y));
+    assert!(h.app.edit.is_some());
+    assert_eq!(h.app.edit.as_ref().unwrap().cur, 5);
+    h.type_str("!");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["hello! world"]);
+}
+
+#[test]
+fn drag_autoscrolls_on_timer_without_mouse_movement() {
+    let items: Vec<String> = (0..40).map(|i| format!("i{i}")).collect();
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    let from = h.at(Target::Handle(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    let below = h.app.rows.bottom() + 1;
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0, below));
+    let o = h.app.offset;
+    h.app.tick();
+    h.app.tick();
+    assert!(h.app.offset > o, "timer ticks keep scrolling");
+}
+
+#[test]
+fn paste_with_newline_stays_in_one_todo() {
+    let mut h = harness(&["a"]);
+    h.click(Target::AddRow);
+    h.app.on_paste("line one\nline two");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["a", "line one line two"]);
+}
+
+#[test]
+fn undo_of_list_delete_returns_to_that_list() {
+    let mut h = harness_saving(&["a"], tmp("undolist").join("t.json"));
+    h.click(Target::Tab(1));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
+    assert_eq!(h.app.store.lists.len(), 1);
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.app.store.lists.len(), 2);
+    assert_eq!(h.app.list, 1);
+}
+
+#[test]
+fn all_config_warnings_are_shown() {
+    let cfg = Config::from_toml("theme='zz'\n[colors]\nbg='red'").unwrap();
+    let app = App::new(Store::sample(), cfg, None);
+    let m = &app.msg.as_ref().unwrap().0;
+    assert!(
+        m.contains("unknown theme") && m.contains("colors.bg"),
+        "{m}"
+    );
+}
