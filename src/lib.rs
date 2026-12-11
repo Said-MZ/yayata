@@ -15,11 +15,13 @@ fn env_path(var: &str, xdg: &str, home_rel: &str, file: &str) -> Option<PathBuf>
     Some(base.join("yayata").join(file))
 }
 
+#[must_use]
 /// `$YAYATA_CONFIG` or `~/.config/yayata/config.toml`
 pub fn config_path() -> Option<PathBuf> {
     env_path("YAYATA_CONFIG", "XDG_CONFIG_HOME", ".config", "config.toml")
 }
 
+#[must_use]
 /// `$YAYATA_DATA` or `~/.local/share/yayata/todos.json`
 pub fn data_path() -> Option<PathBuf> {
     env_path("YAYATA_DATA", "XDG_DATA_HOME", ".local/share", "todos.json")

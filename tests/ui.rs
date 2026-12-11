@@ -1,4 +1,4 @@
-//! Drives the real App + renderer headlessly (ratatui TestBackend) with synthetic input.
+//! Drives the real App + renderer headlessly (ratatui `TestBackend`) with synthetic input.
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -37,7 +37,7 @@ fn harness(items: &[&str]) -> H {
         },
     ]);
     let mut h = H {
-        app: App::new(store, Config::default_config(), None),
+        app: App::new(store, Config::default(), None),
         term: Terminal::new(TestBackend::new(90, 20)).unwrap(),
     };
     h.draw();
@@ -194,17 +194,17 @@ fn wheel_scrolls_long_list() {
     let mut h = harness(&refs);
     let p = h.at(Target::Text(0));
     h.mouse(MouseEventKind::ScrollDown, p);
-    assert_eq!(h.app.offset, 3);
+    assert_eq!(h.app.view.offset, 3);
     for _ in 0..30 {
         h.mouse(MouseEventKind::ScrollDown, p);
     }
     assert_eq!(
-        h.app.offset,
-        41 - h.app.rows.height as usize,
+        h.app.view.offset,
+        41 - h.app.view.rows.height as usize,
         "stops with the add row last"
     );
     h.mouse(MouseEventKind::ScrollUp, p);
-    assert_eq!(h.app.offset, 38 - h.app.rows.height as usize);
+    assert_eq!(h.app.view.offset, 38 - h.app.view.rows.height as usize);
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn harness_saving(items: &[&str], path: std::path::PathBuf) -> H {
         },
     ]);
     let mut h = H {
-        app: App::new(store, Config::default_config(), Some(path)),
+        app: App::new(store, Config::default(), Some(path)),
         term: Terminal::new(TestBackend::new(90, 20)).unwrap(),
     };
     h.draw();
@@ -365,7 +365,7 @@ fn wheel_is_ignored_behind_help_overlay() {
     let mut h = harness(&refs);
     h.key(KeyCode::Char('?'));
     h.mouse(MouseEventKind::ScrollDown, (5, 5));
-    assert_eq!(h.app.offset, 0);
+    assert_eq!(h.app.view.offset, 0);
 }
 
 #[test]
@@ -376,7 +376,7 @@ fn click_in_edit_box_moves_cursor_instead_of_committing() {
     let y = h.at(Target::Text(0)).1;
     h.mouse(MouseEventKind::Down(MouseButton::Left), (x0 + 5, y));
     assert!(h.app.edit.is_some());
-    assert_eq!(h.app.edit.as_ref().unwrap().cur, 5);
+    assert_eq!(h.app.edit.as_ref().unwrap().cursor(), 5);
     h.type_str("!");
     h.key(KeyCode::Enter);
     assert_eq!(h.texts(), ["hello! world"]);
@@ -389,12 +389,12 @@ fn drag_autoscrolls_on_timer_without_mouse_movement() {
     let mut h = harness(&refs);
     let from = h.at(Target::Handle(0));
     h.mouse(MouseEventKind::Down(MouseButton::Left), from);
-    let below = h.app.rows.bottom() + 1;
+    let below = h.app.view.rows.bottom() + 1;
     h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0, below));
-    let o = h.app.offset;
+    let o = h.app.view.offset;
     h.app.tick();
     h.app.tick();
-    assert!(h.app.offset > o, "timer ticks keep scrolling");
+    assert!(h.app.view.offset > o, "timer ticks keep scrolling");
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn undo_of_list_delete_returns_to_that_list() {
 fn all_config_warnings_are_shown() {
     let cfg = Config::from_toml("theme='zz'\n[colors]\nbg='red'").unwrap();
     let app = App::new(Store::sample(), cfg, None);
-    let m = &app.msg.as_ref().unwrap().0;
+    let m = &app.msg.as_ref().unwrap().text;
     assert!(
         m.contains("unknown theme") && m.contains("colors.bg"),
         "{m}"

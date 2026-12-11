@@ -70,4 +70,6 @@ cargo test                                          # model, config, and headles
 cargo run --example screenshot -- gruvbox out.svg   # render a theme to SVG
 ```
 
+Layout: `model` (todos, undo, JSON, no UI), `config/` (theme, icons, key map), `app/` (state, mouse, keys, inline editor), `ui/` (drawing only). The lint set is `clippy::pedantic` (see `Cargo.toml`); CI runs it with `-D warnings`.
+
 Design notes on the UX choices: [docs/ux-notes.md](docs/ux-notes.md).

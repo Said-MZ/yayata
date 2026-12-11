@@ -1,131 +1,193 @@
 //! Core todo logic: lists, items, undo/redo and JSON persistence. No UI code here.
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Todo {
     pub text: String,
     pub done: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct List {
     pub name: String,
     pub items: Vec<Todo>,
 }
 
-const UNDO_LIMIT: usize = 200;
-
-/// All lists plus snapshot-based undo/redo (snapshots are small; simplicity wins).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Store {
-    pub lists: Vec<List>,
-    #[serde(skip)]
-    undo: Vec<Vec<List>>,
-    #[serde(skip)]
-    redo: Vec<Vec<List>>,
-    /// Bumped on every change so the app knows when to save.
-    #[serde(skip)]
-    pub rev: u64,
+impl List {
+    fn named(name: &str) -> Self {
+        List {
+            name: name.into(),
+            items: vec![],
+        }
+    }
 }
 
-impl Store {
-    pub fn new(lists: Vec<List>) -> Self {
-        Store {
-            lists,
-            undo: vec![],
-            redo: vec![],
-            rev: 0,
-        }
-    }
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("cannot access {}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{} is not valid todo data (not overwriting it): {source}", path.display())]
+    Corrupt {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
 
-    /// First-run content that also teaches the mouse gestures.
-    pub fn sample() -> Self {
-        let t = |s: &str, done| Todo {
-            text: s.into(),
-            done,
-        };
-        Store::new(vec![
-            List {
-                name: "Inbox".into(),
-                items: vec![
-                    t("Click the checkbox to complete a todo", true),
-                    t("Double-click a todo to edit it", false),
-                    t("Drag the handle to reorder", false),
-                    t("Press u (or click Undo) after deleting", false),
-                ],
-            },
-            List {
-                name: "Later".into(),
-                items: vec![],
-            },
-        ])
-    }
+const UNDO_LIMIT: usize = 200;
 
-    pub fn load(path: &Path) -> io::Result<Self> {
-        match fs::read_to_string(path) {
-            Ok(s) => {
-                let mut st: Store = serde_json::from_str(&s).map_err(|e| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("{}: {e}", path.display()),
-                    )
-                })?;
-                if st.lists.is_empty() {
-                    st.lists.push(List {
-                        name: "Inbox".into(),
-                        items: vec![],
-                    });
-                }
-                Ok(st)
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Store::sample()),
-            Err(e) => Err(e),
-        }
-    }
+/// Snapshot-based undo/redo (snapshots are small; simplicity wins) plus a change counter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct History {
+    undo: Vec<Vec<List>>,
+    redo: Vec<Vec<List>>,
+    rev: u64,
+}
 
-    /// Write via temp file + rename so a crash never leaves a half-written file.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-        fs::rename(tmp, path)
-    }
-
-    fn snapshot(&mut self) {
+impl History {
+    fn record(&mut self, current: &[List]) {
         self.rev += 1;
-        self.undo.push(self.lists.clone());
+        self.undo.push(current.to_vec());
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
         }
         self.redo.clear();
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+    /// Swap `current` with the newest snapshot of `from`; the old state goes onto `to`.
+    fn step(
+        from: &mut Vec<Vec<List>>,
+        to: &mut Vec<Vec<List>>,
+        current: &mut Vec<List>,
+        rev: &mut u64,
+    ) -> bool {
+        let Some(snapshot) = from.pop() else {
+            return false;
+        };
+        *rev += 1;
+        to.push(std::mem::replace(current, snapshot));
+        true
     }
+}
+
+/// All lists plus their undo history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Store {
+    pub lists: Vec<List>,
+    #[serde(skip)]
+    history: History,
+}
+
+impl Store {
+    #[must_use]
+    pub fn new(lists: Vec<List>) -> Self {
+        Store {
+            lists,
+            history: History::default(),
+        }
+    }
+
+    /// First-run content that also teaches the mouse gestures.
+    #[must_use]
+    pub fn sample() -> Self {
+        let todo = |text: &str, done| Todo {
+            text: text.into(),
+            done,
+        };
+        Store::new(vec![
+            List {
+                name: "Inbox".into(),
+                items: vec![
+                    todo("Click the checkbox to complete a todo", true),
+                    todo("Double-click a todo to edit it", false),
+                    todo("Drag the handle to reorder", false),
+                    todo("Press u (or click Undo) after deleting", false),
+                ],
+            },
+            List::named("Later"),
+        ])
+    }
+
+    /// Load the store; a missing file gives the sample data.
+    ///
+    /// # Errors
+    /// Fails on unreadable files and on corrupt JSON (which is never silently replaced).
+    pub fn load(path: &Path) -> Result<Self, StoreError> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Store::sample()),
+            Err(source) => {
+                return Err(StoreError::Io {
+                    path: path.into(),
+                    source,
+                });
+            }
+        };
+        let mut store: Store =
+            serde_json::from_str(&text).map_err(|source| StoreError::Corrupt {
+                path: path.into(),
+                source,
+            })?;
+        if store.lists.is_empty() {
+            store.lists.push(List::named("Inbox"));
+        }
+        Ok(store)
+    }
+
+    /// Write via temp file + rename so a crash never leaves a half-written file.
+    ///
+    /// # Errors
+    /// Fails when the directory or file cannot be written.
+    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+        let io_err = |source| StoreError::Io {
+            path: path.into(),
+            source,
+        };
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(io_err)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let json = serde_json::to_string_pretty(self).map_err(|e| io_err(e.into()))?;
+        fs::write(&tmp, json).map_err(io_err)?;
+        fs::rename(tmp, path).map_err(io_err)
+    }
+
+    /// Counter that changes on every mutation, so callers know when to save.
+    #[must_use]
+    pub fn rev(&self) -> u64 {
+        self.history.rev
+    }
+
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.history.undo.is_empty()
+    }
+
+    #[must_use]
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.history.redo.is_empty()
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo.pop() else {
-            return false;
-        };
-        self.rev += 1;
-        self.redo.push(std::mem::replace(&mut self.lists, prev));
-        true
+        let h = &mut self.history;
+        History::step(&mut h.undo, &mut h.redo, &mut self.lists, &mut h.rev)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
-            return false;
-        };
-        self.rev += 1;
-        self.undo.push(std::mem::replace(&mut self.lists, next));
-        true
+        let h = &mut self.history;
+        History::step(&mut h.redo, &mut h.undo, &mut self.lists, &mut h.rev)
+    }
+
+    fn snapshot(&mut self) {
+        self.history.record(&self.lists);
+    }
+
+    /// Start an undo step that several unrecorded changes (a drag) then share.
+    pub fn begin_group(&mut self) {
+        self.snapshot();
     }
 
     /// Returns the new item index, or None for blank text / bad list.
@@ -148,8 +210,8 @@ impl Store {
             return false;
         }
         self.snapshot();
-        let t = &mut self.lists[list].items[i];
-        t.done = !t.done;
+        let todo = &mut self.lists[list].items[i];
+        todo.done = !todo.done;
         true
     }
 
@@ -157,7 +219,7 @@ impl Store {
     pub fn edit(&mut self, list: usize, i: usize, text: &str) -> bool {
         let text = text.trim();
         match self.item(list, i) {
-            Some(t) if !text.is_empty() && t.text != text => {
+            Some(todo) if !text.is_empty() && todo.text != text => {
                 self.snapshot();
                 self.lists[list].items[i].text = text.into();
                 true
@@ -172,25 +234,35 @@ impl Store {
         Some(self.lists[list].items.remove(i))
     }
 
-    /// Move item `from` to position `to`. `snap` false lets a drag be one undo step.
-    pub fn move_item(&mut self, list: usize, from: usize, to: usize, snap: bool) -> bool {
-        let n = self.lists.get(list).map_or(0, |l| l.items.len());
-        if from >= n || to >= n || from == to {
+    /// Move item `from` to position `to` as its own undo step.
+    pub fn move_item(&mut self, list: usize, from: usize, to: usize) -> bool {
+        if !self.can_move(list, from, to) {
             return false;
         }
-        if snap {
-            self.snapshot();
-        }
-        self.rev += 1;
-        let items = &mut self.lists[list].items;
-        let t = items.remove(from);
-        items.insert(to, t);
+        self.snapshot();
+        self.reorder(list, from, to);
         true
     }
 
-    /// Public so a drag can take one snapshot up front.
-    pub fn begin_group(&mut self) {
-        self.snapshot();
+    /// Like `move_item`, but joins the undo step opened by `begin_group`.
+    pub fn move_item_in_group(&mut self, list: usize, from: usize, to: usize) -> bool {
+        if !self.can_move(list, from, to) {
+            return false;
+        }
+        self.history.rev += 1;
+        self.reorder(list, from, to);
+        true
+    }
+
+    fn can_move(&self, list: usize, from: usize, to: usize) -> bool {
+        let n = self.lists.get(list).map_or(0, |l| l.items.len());
+        from < n && to < n && from != to
+    }
+
+    fn reorder(&mut self, list: usize, from: usize, to: usize) {
+        let items = &mut self.lists[list].items;
+        let todo = items.remove(from);
+        items.insert(to, todo);
     }
 
     pub fn add_list(&mut self, name: &str) -> Option<usize> {
@@ -199,16 +271,13 @@ impl Store {
             return None;
         }
         self.snapshot();
-        self.lists.push(List {
-            name: name.into(),
-            items: vec![],
-        });
+        self.lists.push(List::named(name));
         Some(self.lists.len() - 1)
     }
 
     pub fn rename_list(&mut self, list: usize, name: &str) -> bool {
         let name = name.trim();
-        if name.is_empty() || list >= self.lists.len() || self.lists[list].name == name {
+        if name.is_empty() || self.lists.get(list).is_none_or(|l| l.name == name) {
             return false;
         }
         self.snapshot();
@@ -226,11 +295,13 @@ impl Store {
         true
     }
 
+    #[must_use]
     pub fn item(&self, list: usize, i: usize) -> Option<&Todo> {
         self.lists.get(list)?.items.get(i)
     }
 
     /// (done, total) for one list.
+    #[must_use]
     pub fn counts(&self, list: usize) -> (usize, usize) {
         self.lists.get(list).map_or((0, 0), |l| {
             (l.items.iter().filter(|t| t.done).count(), l.items.len())
@@ -281,10 +352,10 @@ mod tests {
     #[test]
     fn move_item_reorders() {
         let mut s = store();
-        assert!(s.move_item(0, 0, 2, true));
+        assert!(s.move_item(0, 0, 2));
         assert_eq!(texts(&s), ["two", "three", "one"]);
-        assert!(!s.move_item(0, 1, 1, true));
-        assert!(!s.move_item(0, 0, 7, true));
+        assert!(!s.move_item(0, 1, 1));
+        assert!(!s.move_item(0, 0, 7));
     }
 
     #[test]
@@ -301,17 +372,17 @@ mod tests {
         assert!(!s.can_redo());
         while s.undo() {}
         assert_ne!(s.lists, base); // `store()` adds were snapshots too: fully undone to empty
-        assert!(s.lists[0].items.is_empty());
+        assert_eq!(s.lists[0].items, vec![]);
     }
 
     #[test]
     fn drag_is_one_undo_step() {
         let mut s = store();
-        let before = s.undo.len();
+        let before = s.history.undo.len();
         s.begin_group();
-        s.move_item(0, 0, 1, false);
-        s.move_item(0, 1, 2, false);
-        assert_eq!(s.undo.len(), before + 1);
+        s.move_item_in_group(0, 0, 1);
+        s.move_item_in_group(0, 1, 2);
+        assert_eq!(s.history.undo.len(), before + 1);
         s.undo();
         assert_eq!(texts(&s), ["one", "two", "three"]);
     }
@@ -338,7 +409,7 @@ mod tests {
         assert!(!l.can_undo(), "undo history is not persisted");
         fs::write(&p, "{ nope").unwrap();
         assert!(
-            Store::load(&p).is_err(),
+            matches!(Store::load(&p), Err(StoreError::Corrupt { .. })),
             "corrupt file must not be silently replaced"
         );
         assert!(Store::load(&dir.join("missing.json")).is_ok());
