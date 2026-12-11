@@ -25,6 +25,18 @@ fn todo(s: &str) -> Todo {
     }
 }
 
+#[test]
+fn arrows_in_edit_mode_move_the_cursor_not_the_list() {
+    let mut h = harness(&["a"]);
+    h.key(KeyCode::Char('e'));
+    assert!(h.app.edit.is_some());
+    h.key(KeyCode::Left);
+    assert_eq!(h.app.list, 0, "left");
+    h.key(KeyCode::Right);
+    assert_eq!(h.app.list, 0, "right");
+    assert!(h.app.edit.is_some(), "still editing");
+}
+
 fn harness(items: &[&str]) -> H {
     let store = Store::new(vec![
         List {
