@@ -17,7 +17,7 @@ brew install Said-MZ/tap/yayata
 yayata
 ```
 
-From source (needs Rust 1.88+):
+From source (needs Rust 1.89+):
 
 ```sh
 cargo install --path .
@@ -45,11 +45,32 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 
 `j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `z` folds (a child folds its parent), `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
 
+## Command line and agent skill
+
+`yayata` with no command opens the app. With a command it edits the same data and exits. It is safe to run while the app is open: every change takes a file lock, and the app reloads within about half a second.
+
+```sh
+yayata list ls
+yayata todo add "Buy milk" --list Groceries     # prints the new todo and its id
+yayata todo ls --open --json
+yayata todo done 3
+yayata todo move 5 --under 2                    # also --before, --after, --list
+yayata todo indent 4
+```
+
+Commands are `list` and `todo` plus a verb (`ls add rename rm move` for lists; `ls add done undone edit rm move indent outdent` for todos). Todos are addressed by a stable `id` (shown by `todo ls`), not by position. `--json` prints JSON, and errors go to stderr as `{"error": "..."}` with exit code 1. Run `yayata todo --help` for the details.
+
+To teach an AI agent (Claude Code, or any tool that reads `~/.agents/skills`) to use it, run one line:
+
+```sh
+yayata skill install     # copies skills/yayata/SKILL.md to ~/.claude/skills/yayata and ~/.agents/skills/yayata
+```
+
 ## Data
 
 Todos are stored as JSON in `~/.local/share/yayata/todos.json` (`$XDG_DATA_HOME` is honored, or set `$YAYATA_DATA`). Debug builds (`cargo run`) use `~/.local/share/yayata-dev/todos.json` instead, so development never touches your real todos; `--help` prints the active path in debug builds. `$YAYATA_DATA` overrides both. The file is saved after every change. Undo history lives only in memory.
 
-Todos nest to any depth. Each todo in the file is flat, in outline order, with an optional `"depth"` (0 when absent) and `"collapsed"`. Files written before nesting have neither and load unchanged as top-level todos. An older yayata that reads a nested file shows the todos flat and loses nothing, but it drops `depth` the next time it saves.
+Todos nest to any depth. Each todo in the file is flat, in outline order, with an `"id"` and an optional `"depth"` (0 when absent) and `"collapsed"`. Files written before nesting or ids have none of these: they load as top-level todos, get ids in order, and keep everything else. The app and the command line write the file under `<file>.lock`; the app never overwrites a file that changed since it last read it. An older yayata that reads a nested file shows the todos flat and loses nothing, but it drops `depth` the next time it saves.
 
 ## Config
 
@@ -92,7 +113,7 @@ python3 docs/demo/record.py target/release/yayata docs/demo/demo.cast
 agg --font-size 16 --fps-cap 20 docs/demo/demo.cast docs/demo.gif
 ```
 
-Layout: `model` (todos, undo, JSON, no UI), `config/` (theme, icons, key map), `app/` (state, mouse, keys, inline editor), `ui/` (drawing only). The lint set is `clippy::pedantic` (see `Cargo.toml`); CI runs it with `-D warnings`.
+Layout: `model` (todos, undo, JSON and locking, no UI), `cli` (the `list`/`todo`/`skill` commands), `config/` (theme, icons, key map), `app/` (state, mouse, keys, inline editor), `ui/` (drawing only). The lint set is `clippy::pedantic` (see `Cargo.toml`); CI runs it with `-D warnings`.
 
 Releases are built by [cargo-dist](https://opensource.axo.dev/cargo-dist/) when a version tag is pushed. Maintainer steps: [docs/releasing.md](docs/releasing.md).
 
