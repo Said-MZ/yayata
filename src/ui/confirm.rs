@@ -17,13 +17,24 @@ pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, tabs: Rect, out: &mut 
     let rows = view.rows;
     let (question, row) = match pending {
         Pending::Todo(i) => {
-            let Some(todo) = app.store.lists[app.list].items.get(i) else {
+            let list = &app.store.lists[app.list];
+            let Some(todo) = list.items.get(i) else {
                 return;
             };
-            let line = u16::try_from(i.saturating_sub(view.offset)).unwrap_or(u16::MAX);
+            let nested = list.subtree_end(i) - i - 1;
+            let with = if nested == 0 {
+                String::new()
+            } else {
+                format!(" and {nested} nested")
+            };
+            let line = u16::try_from(
+                app.row_of(i)
+                    .map_or(0, |row| row.saturating_sub(view.offset)),
+            )
+            .unwrap_or(u16::MAX);
             let y = rows.y + line.min(rows.height.saturating_sub(1));
             (
-                format!("Delete \"{}\"?", todo.text),
+                format!("Delete \"{}\"{with}?", todo.text),
                 Rect::new(rows.x, y, rows.width, 1),
             )
         }

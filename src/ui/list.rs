@@ -1,6 +1,6 @@
 //! The todo rows, the "add" row and the scrollbar.
 use super::{Out, block, fit, width};
-use crate::app::{App, EditKind, Target, Viewport};
+use crate::app::{App, EditKind, INDENT, Target, Viewport};
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -37,21 +37,23 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
     frame.render_widget(outer, area);
 
     let rows = view.rows;
+    let shown = app.visible();
     let mut painter = Painter {
         buf: frame.buffer_mut(),
         app,
+        shown: &shown,
         geom: Geometry::new(app, rows),
         out,
     };
     for line in 0..rows.height {
-        let idx = view.offset + usize::from(line);
-        if idx > total {
+        let row = view.offset + usize::from(line);
+        if row > shown.len() {
             break;
         }
-        painter.row(idx, rows.y + line);
+        painter.row(row, rows.y + line);
     }
 
-    let hidden = (total + 1).saturating_sub(usize::from(rows.height));
+    let hidden = (shown.len() + 1).saturating_sub(usize::from(rows.height));
     if hidden > 0 {
         let mut state = ScrollbarState::new(hidden + 1).position(view.offset);
         let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
@@ -70,7 +72,11 @@ fn slot(icon: &str) -> u16 {
     (width(icon) + 2).min(MAX_SLOT)
 }
 
-/// Column layout of one row: marker, handle, checkbox, text, edit icon, delete icon.
+/// Width of the fold chevron slot that precedes the checkbox.
+const FOLD_W: u16 = 2;
+
+/// Column layout of one row: marker, handle, indent, fold chevron, checkbox, text, edit icon,
+/// delete icon.
 struct Geometry {
     rows: Rect,
     handle_w: u16,
@@ -95,11 +101,17 @@ impl Geometry {
     fn handle_x(&self) -> u16 {
         self.rows.x + 1
     }
-    fn check_x(&self) -> u16 {
-        self.handle_x() + self.handle_w
+    /// Deep nesting stops shifting right once it takes half the row, so text stays readable.
+    fn fold_x(&self, depth: usize) -> u16 {
+        let steps = u16::try_from(depth).unwrap_or(u16::MAX);
+        let indent = steps.saturating_mul(INDENT).min(self.rows.width / 2);
+        self.handle_x() + self.handle_w + indent
     }
-    fn text_x(&self) -> u16 {
-        self.check_x() + self.check_w
+    fn check_x(&self, depth: usize) -> u16 {
+        self.fold_x(depth) + FOLD_W
+    }
+    fn text_x(&self, depth: usize) -> u16 {
+        self.check_x(depth) + self.check_w
     }
     fn edit_x(&self) -> u16 {
         self.delete_x().saturating_sub(self.edit_w)
@@ -107,25 +119,28 @@ impl Geometry {
     fn delete_x(&self) -> u16 {
         self.rows.right().saturating_sub(self.delete_w)
     }
-    fn text_end(&self) -> u16 {
-        self.edit_x().saturating_sub(1).max(self.text_x())
+    fn text_end(&self, depth: usize) -> u16 {
+        self.edit_x().saturating_sub(1).max(self.text_x(depth))
     }
-    fn text_width(&self) -> usize {
-        usize::from(self.text_end().saturating_sub(self.text_x()))
+    fn text_width(&self, depth: usize) -> usize {
+        usize::from(self.text_end(depth).saturating_sub(self.text_x(depth)))
     }
 }
 
 struct Painter<'a> {
     buf: &'a mut Buffer,
     app: &'a App,
+    /// Todos on screen, in row order.
+    shown: &'a [usize],
     geom: Geometry,
     out: &'a mut Out,
 }
 
 impl Painter<'_> {
-    fn row(&mut self, idx: usize, y: u16) {
+    fn row(&mut self, row: usize, y: u16) {
         let theme = self.app.cfg.theme;
-        let add_row = idx == self.app.items_len();
+        let add_row = row == self.shown.len();
+        let idx = self.shown.get(row).copied().unwrap_or(row);
         let hovered = self.app.hover.and_then(Target::row) == Some(idx)
             || (add_row && self.app.hover == Some(Target::AddRow));
         let selected = idx == self.app.sel && !add_row;
@@ -158,7 +173,9 @@ impl Painter<'_> {
     fn todo_row(&mut self, idx: usize, y: u16, bg: Color, selected: bool) {
         let (app, geom) = (self.app, &self.geom);
         let (theme, icons) = (app.cfg.theme, &app.cfg.icons);
-        let todo = &app.store.lists[app.list].items[idx];
+        let list = &app.store.lists[app.list];
+        let todo = &list.items[idx];
+        let depth = todo.depth;
         if selected {
             self.buf
                 .set_string(geom.rows.x, y, "▎", Style::new().bg(bg).fg(theme.accent));
@@ -166,6 +183,16 @@ impl Painter<'_> {
         let handle = self.icon_style(bg, Target::Handle(idx), theme.dim, theme.accent);
         self.buf
             .set_string(geom.handle_x(), y, format!(" {} ", icons.handle), handle);
+        let has_children = list.has_children(idx);
+        if has_children {
+            let chevron = if todo.collapsed {
+                &icons.collapsed
+            } else {
+                &icons.expanded
+            };
+            let style = self.icon_style(bg, Target::Fold(idx), theme.dim, theme.accent);
+            self.buf.set_string(geom.fold_x(depth), y, chevron, style);
+        }
         let (check, color) = if todo.done {
             (&icons.checked, theme.done)
         } else {
@@ -173,32 +200,41 @@ impl Painter<'_> {
         };
         let check_style = self.icon_style(bg, Target::Check(idx), color, theme.success);
         self.buf
-            .set_string(geom.check_x(), y, format!(" {check} "), check_style);
+            .set_string(geom.check_x(depth), y, format!(" {check} "), check_style);
 
+        let (text_x, text_end) = (geom.text_x(depth), geom.text_end(depth));
         if let Some(edit) = app.edit.as_ref().filter(|e| e.kind == EditKind::Todo(idx)) {
-            let window = edit.window(geom.text_width().max(1));
-            let box_rect = Rect::new(
-                geom.text_x(),
-                y,
-                geom.text_end().saturating_sub(geom.text_x()),
-                1,
-            );
+            let window = edit.window(geom.text_width(depth).max(1));
+            let box_rect = Rect::new(text_x, y, text_end.saturating_sub(text_x), 1);
             self.buf.set_style(box_rect, Style::new().bg(theme.hover));
             self.buf.set_string(
-                geom.text_x(),
+                text_x,
                 y,
                 &window.text,
                 Style::new().bg(theme.hover).fg(theme.fg),
             );
-            self.out.cursor = Some(Position::new(geom.text_x() + window.col, y));
-            self.out.edit_pos = Some((geom.text_x(), window.start));
+            self.out.cursor = Some(Position::new(text_x + window.col, y));
+            self.out.edit_pos = Some((text_x, window.start));
         } else {
             let mut style = Style::new().bg(bg).fg(theme.fg);
             if todo.done {
                 style = style.fg(theme.dim).add_modifier(Modifier::CROSSED_OUT);
             }
-            self.buf
-                .set_string(geom.text_x(), y, fit(&todo.text, geom.text_width()), style);
+            // a folded todo says how many todos it hides
+            let hidden = if todo.collapsed && has_children {
+                format!(" +{}", list.subtree_end(idx) - idx - 1)
+            } else {
+                String::new()
+            };
+            let room = geom.text_width(depth).saturating_sub(hidden.len());
+            let text = fit(&todo.text, room);
+            self.buf.set_string(text_x, y, &text, style);
+            self.buf.set_string(
+                text_x + width(&text),
+                y,
+                hidden,
+                Style::new().bg(bg).fg(theme.accent2),
+            );
         }
         let edit_style = self.icon_style(bg, Target::EditBtn(idx), theme.dim, theme.accent);
         self.buf
@@ -214,19 +250,42 @@ impl Painter<'_> {
         let at = |x, w| Rect::new(x, y, w, 1);
         self.out
             .hit(at(geom.handle_x(), geom.handle_w), Target::Handle(idx));
+        if has_children {
+            self.out
+                .hit(at(geom.fold_x(depth), FOLD_W), Target::Fold(idx));
+        }
         self.out
-            .hit(at(geom.check_x(), geom.check_w), Target::Check(idx));
+            .hit(at(geom.check_x(depth), geom.check_w), Target::Check(idx));
         self.out.hit(
-            at(
-                geom.text_x(),
-                geom.text_end().saturating_sub(geom.text_x()) + 1,
-            ),
+            at(text_x, text_end.saturating_sub(text_x) + 1),
             Target::Text(idx),
         );
         self.out
             .hit(at(geom.edit_x(), geom.edit_w), Target::EditBtn(idx));
         self.out
             .hit(at(geom.delete_x(), geom.delete_w), Target::Del(idx));
+        self.drag_cues(idx, y);
+    }
+
+    /// While a todo is dragged: the todo itself is lifted (solid accent row) and the todo it
+    /// will be nested inside is outlined, so "inside" reads at a glance.
+    fn drag_cues(&mut self, idx: usize, y: u16) {
+        let (app, theme) = (self.app, self.app.cfg.theme);
+        let Some(lifted) = app.lifted() else { return };
+        let row = Rect::new(self.geom.rows.x, y, self.geom.rows.width, 1);
+        if idx == lifted {
+            let style = Style::new()
+                .bg(theme.accent)
+                .fg(theme.bar)
+                .add_modifier(Modifier::BOLD);
+            self.buf.set_style(row, style);
+        } else if app.store.lists[app.list].parent(lifted) == Some(idx) {
+            let style = Style::new()
+                .bg(theme.select)
+                .fg(theme.accent2)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            self.buf.set_style(row, style);
+        }
     }
 
     fn add_row(&mut self, y: u16, bg: Color, hovered: bool) {
@@ -236,32 +295,32 @@ impl Painter<'_> {
         self.buf
             .set_string(geom.handle_x(), y, format!(" {}", app.cfg.icons.add), icon);
         if let Some(edit) = app.edit.as_ref().filter(|e| e.kind == EditKind::NewTodo) {
-            let window = edit.window(geom.text_width().max(1));
+            let window = edit.window(geom.text_width(0).max(1));
             let rect = Rect::new(geom.rows.x, y, geom.rows.width, 1);
             self.buf.set_style(rect, Style::new().bg(theme.select));
             self.buf.set_string(
-                geom.text_x(),
+                geom.text_x(0),
                 y,
                 &window.text,
                 Style::new().bg(theme.select).fg(theme.fg),
             );
             if edit.text().is_empty() {
-                let hint = fit("new todo - Enter adds, Esc stops", geom.text_width());
+                let hint = fit("new todo - Enter adds, Esc stops", geom.text_width(0));
                 self.buf.set_string(
-                    geom.text_x(),
+                    geom.text_x(0),
                     y,
                     hint,
                     Style::new().bg(theme.select).fg(theme.dim),
                 );
             }
-            self.out.cursor = Some(Position::new(geom.text_x() + window.col, y));
-            self.out.edit_pos = Some((geom.text_x(), window.start));
+            self.out.cursor = Some(Position::new(geom.text_x(0) + window.col, y));
+            self.out.edit_pos = Some((geom.text_x(0), window.start));
         } else {
             let color = if hovered { theme.accent } else { theme.dim };
             self.buf.set_string(
-                geom.text_x(),
+                geom.text_x(0),
                 y,
-                fit("Add todo", geom.text_width()),
+                fit("Add todo", geom.text_width(0)),
                 Style::new().bg(bg).fg(color),
             );
         }

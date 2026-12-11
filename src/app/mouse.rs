@@ -1,5 +1,6 @@
 //! Mouse handling: click, double-click, drag-to-reorder (todos and tabs), wheel.
-use super::{App, Drag, EditKind, TabDrag, Target};
+use super::{App, DEAD_ZONE, Drag, EditKind, INDENT, TabDrag, Target};
+use crate::model::Undo;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::{Duration, Instant};
 
@@ -33,7 +34,7 @@ impl App {
             MouseEventKind::Drag(MouseButton::Left) if self.tab_drag.is_some() => {
                 self.tab_drag_to(event.column, event.row);
             }
-            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.row),
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(event.column, event.row),
             MouseEventKind::Up(MouseButton::Left) => self.release(event.row),
             _ => {}
         }
@@ -51,7 +52,7 @@ impl App {
                 Wheel::Down => (self.list + 1).min(last),
             });
         } else {
-            let total = self.items_len() + 1;
+            let total = self.visible().len() + 1;
             match wheel {
                 Wheel::Up => self.view.scroll_up(SCROLL_STEP, total),
                 Wheel::Down => self.view.scroll_down(SCROLL_STEP, total),
@@ -142,11 +143,19 @@ impl App {
                 self.sel = i;
                 self.start_edit(EditKind::Todo(i));
             }
+            Target::Fold(i) => {
+                self.store.toggle_fold(self.list, i);
+                self.clamp();
+            }
             Target::Handle(i) | Target::Text(i) => {
                 self.sel = i;
                 self.drag = Some(Drag {
                     moved: false,
                     y: None,
+                    col: column,
+                    start_col: column,
+                    start_depth: self.store.item(self.list, i).map_or(0, |t| t.depth),
+                    origin: i,
                 });
             }
             Target::EditBtn(i) => {
@@ -203,24 +212,43 @@ impl App {
         }
     }
 
-    pub(super) fn drag_to(&mut self, y: u16) {
-        let todos = self.items_len();
+    /// Live move: the todo follows the pointer row, and its depth follows the pointer's
+    /// sideways travel since the drag began (clamped to what its neighbours allow).
+    pub(super) fn drag_to(&mut self, col: u16, y: u16) {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
         drag.y = Some(y);
-        if todos == 0 {
+        drag.col = col;
+        let (start_col, start_depth) = (drag.start_col, drag.start_depth);
+        let rows = self.visible();
+        if rows.is_empty() {
             return;
         }
-        self.view.autoscroll(y, todos);
-        let to = self.view.row_at(y).min(todos - 1);
-        if to != self.sel {
-            if !drag.moved {
-                self.store.begin_group(); // the whole drag is one undo step
+        self.view.autoscroll(y, rows.len());
+        let over = rows[self.view.row_at(y).min(rows.len() - 1)];
+        let list = &self.store.lists[self.list];
+        let gap = list.gap_near(self.sel, over).unwrap_or(self.sel);
+        // sideways travel inside the dead zone is a wobble, not a request to re-nest
+        let steps = usize::from(col.abs_diff(start_col).saturating_sub(DEAD_ZONE) / INDENT);
+        let depth = if col >= start_col {
+            start_depth + steps
+        } else {
+            start_depth.saturating_sub(steps)
+        };
+        let gap = list.pass_by(self.sel, gap, depth, over < self.sel);
+        let undo = match self.drag {
+            Some(Drag { moved: true, .. }) => Undo::Join, // the whole drag is one undo step
+            _ => Undo::New,
+        };
+        if let Some(to) = self
+            .store
+            .move_subtree(self.list, self.sel, gap, depth, undo)
+        {
+            self.sel = to;
+            if let Some(drag) = self.drag.as_mut() {
                 drag.moved = true;
             }
-            self.store.move_item_in_group(self.list, self.sel, to);
-            self.sel = to;
         }
     }
 }

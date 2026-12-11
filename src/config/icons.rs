@@ -11,10 +11,12 @@ pub struct Icons {
     pub list: String,
     pub sep_left: String,
     pub sep_right: String,
+    pub expanded: String,
+    pub collapsed: String,
 }
 
 impl Icons {
-    fn from_set(set: [&str; 9]) -> Icons {
+    fn from_set(set: [&str; 11]) -> Icons {
         let [
             checked,
             unchecked,
@@ -25,6 +27,8 @@ impl Icons {
             list,
             sep_left,
             sep_right,
+            expanded,
+            collapsed,
         ] = set.map(String::from);
         Icons {
             checked,
@@ -36,6 +40,8 @@ impl Icons {
             list,
             sep_left,
             sep_right,
+            expanded,
+            collapsed,
         }
     }
 
@@ -43,18 +49,18 @@ impl Icons {
     pub fn nerd() -> Icons {
         Icons::from_set([
             "\u{f046}", "\u{f096}", "\u{f067}", "\u{f00d}", "\u{f040}", "\u{f142}", "\u{f0ca}",
-            "\u{e0b0}", "\u{e0b2}",
+            "\u{e0b0}", "\u{e0b2}", "\u{f078}", "\u{f054}",
         ])
     }
 
     #[must_use]
     pub fn unicode() -> Icons {
-        Icons::from_set(["☑", "☐", "+", "×", "✎", "⋮⋮", "≡", "▌", "▐"])
+        Icons::from_set(["☑", "☐", "+", "×", "✎", "⋮⋮", "≡", "▌", "▐", "▾", "▸"])
     }
 
     #[must_use]
     pub fn ascii() -> Icons {
-        Icons::from_set(["[x]", "[ ]", "+", "x", "e", "::", "#", "|", "|"])
+        Icons::from_set(["[x]", "[ ]", "+", "x", "e", "::", "#", "|", "|", "v", ">"])
     }
 
     /// Known presets: `nerd`, `unicode`, `ascii`.
@@ -80,6 +86,8 @@ impl Icons {
             "list" => &mut self.list,
             "sep_left" => &mut self.sep_left,
             "sep_right" => &mut self.sep_right,
+            "expanded" => &mut self.expanded,
+            "collapsed" => &mut self.collapsed,
             _ => return false,
         };
         *slot = value.to_string();
@@ -123,6 +131,8 @@ mod tests {
             "list",
             "sep_left",
             "sep_right",
+            "expanded",
+            "collapsed",
         ] {
             assert!(icons.set(name, "Z"), "{name}");
         }

@@ -6,7 +6,12 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
         self.next_event();
-        self.drag = None; // a lost mouse-up must not leave a drag stuck
+        // any key ends a drag (a lost mouse-up must not leave one stuck) and puts a moved todo back
+        if let Some(drag) = self.drag.take().filter(|d| d.moved) {
+            self.store.undo();
+            self.sel = drag.origin;
+            self.clamp();
+        }
         self.tab_drag = None; // any key also cancels a tab drag
         if self.confirm.is_some() {
             self.confirm_key(key);
@@ -48,14 +53,16 @@ impl App {
     }
 
     fn run(&mut self, action: Action) {
-        let end = self.items_len().saturating_sub(1);
+        let rows = self.visible();
+        let at = rows.iter().position(|&i| i == self.sel).unwrap_or(0);
+        let row = |r: Option<&usize>| r.copied().unwrap_or(self.sel);
         let (list, sel) = (self.list, self.sel);
         match action {
             Action::Quit => self.quit_now(),
-            Action::Down => self.sel = (sel + 1).min(end),
-            Action::Up => self.sel = sel.saturating_sub(1),
-            Action::Top => self.sel = 0,
-            Action::Bottom => self.sel = end,
+            Action::Down => self.sel = row(rows.get(at + 1)),
+            Action::Up => self.sel = row(rows.get(at.wrapping_sub(1))),
+            Action::Top => self.sel = row(rows.first()),
+            Action::Bottom => self.sel = row(rows.last()),
             Action::Toggle => {
                 self.store.toggle(list, sel);
             }
@@ -64,8 +71,17 @@ impl App {
             Action::Delete => self.ask_delete_todo(sel),
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
-            Action::MoveUp => self.move_sel(sel.checked_sub(1)),
-            Action::MoveDown => self.move_sel(Some(sel + 1)),
+            Action::MoveUp => self.move_sel(true),
+            Action::MoveDown => self.move_sel(false),
+            Action::Indent => {
+                self.store.indent(list, sel);
+            }
+            Action::Outdent => {
+                if let Some(to) = self.store.outdent(list, sel) {
+                    self.sel = to;
+                }
+            }
+            Action::Fold => self.fold_sel(),
             Action::MoveListLeft => self.move_tab(list.checked_sub(1)),
             Action::MoveListRight => self.move_tab(Some(list + 1)),
             Action::NextList => self.switch_list((list + 1) % self.store.lists.len()),
@@ -91,11 +107,24 @@ impl App {
         }
     }
 
-    fn move_sel(&mut self, to: Option<usize>) {
-        if let Some(to) = to
-            && self.store.move_item(self.list, self.sel, to)
-        {
+    /// Swap the todo with its previous or next sibling.
+    fn move_sel(&mut self, up: bool) {
+        if let Some(to) = self.store.move_sibling(self.list, self.sel, up) {
             self.sel = to;
+        }
+    }
+
+    /// Fold the selected todo's children, or the parent's when it has none.
+    fn fold_sel(&mut self) {
+        let list = &self.store.lists[self.list];
+        let target = if list.has_children(self.sel) {
+            Some(self.sel)
+        } else {
+            list.parent(self.sel)
+        };
+        if let Some(i) = target {
+            self.store.toggle_fold(self.list, i);
+            self.clamp();
         }
     }
 }
