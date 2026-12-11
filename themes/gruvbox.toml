@@ -1,0 +1,13 @@
+# Gruvbox dark: https://github.com/morhetz/gruvbox
+bg = "#282828"
+fg = "#ebdbb2"
+dim = "#928374"
+accent = "#fabd2f"
+accent2 = "#d3869b"
+done = "#b8bb26"
+select = "#3c3836"
+hover = "#504945"
+border = "#504945"
+danger = "#fb4934"
+success = "#b8bb26"
+bar = "#1d2021"

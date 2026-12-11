@@ -1,7 +1,6 @@
-//! Color themes.
-// Colors are written as 0xRRGGBB, which is how every theme publishes them.
-#![allow(clippy::unreadable_literal)]
+//! Color themes, read from TOML files with one named key per color.
 use ratatui::style::Color;
+use std::{collections::HashMap, ffi::OsStr, io, path::Path};
 
 pub const THEMES: &[&str] = &[
     "tokyonight",
@@ -11,6 +10,29 @@ pub const THEMES: &[&str] = &[
     "dracula",
     "rosepine",
 ];
+
+const DEFAULT_THEME: &str = "tokyonight";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ThemeError {
+    #[error("{file}: {source}")]
+    Syntax {
+        file: String,
+        source: toml::de::Error,
+    },
+    #[error("{file}: cannot read theme: {source}")]
+    Io { file: String, source: io::Error },
+    #[error("{file}: missing key '{key}'")]
+    MissingKey { file: String, key: &'static str },
+    #[error("{file}: key '{key}': '{value}' is not #rrggbb")]
+    BadColor {
+        file: String,
+        key: &'static str,
+        value: String,
+    },
+    #[error("{file}: unknown key '{key}'")]
+    UnknownKey { file: String, key: String },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
@@ -33,67 +55,93 @@ const fn rgb(hex: u32) -> Color {
     Color::Rgb(r, g, b)
 }
 
-/// Palette order: bg fg dim accent accent2 done select hover border danger success bar.
-fn palette(p: [u32; 12]) -> Theme {
-    Theme {
-        bg: rgb(p[0]),
-        fg: rgb(p[1]),
-        dim: rgb(p[2]),
-        accent: rgb(p[3]),
-        accent2: rgb(p[4]),
-        done: rgb(p[5]),
-        select: rgb(p[6]),
-        hover: rgb(p[7]),
-        border: rgb(p[8]),
-        danger: rgb(p[9]),
-        success: rgb(p[10]),
-        bar: rgb(p[11]),
-    }
+fn builtin_source(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "tokyonight" => include_str!("../../themes/tokyonight.toml"),
+        "catppuccin" => include_str!("../../themes/catppuccin.toml"),
+        "gruvbox" => include_str!("../../themes/gruvbox.toml"),
+        "nord" => include_str!("../../themes/nord.toml"),
+        "dracula" => include_str!("../../themes/dracula.toml"),
+        "rosepine" => include_str!("../../themes/rosepine.toml"),
+        _ => return None,
+    })
 }
-
-const TOKYONIGHT: [u32; 12] = [
-    0x1a1b26, 0xc0caf5, 0x565f89, 0x7aa2f7, 0xbb9af7, 0x9ece6a, 0x292e42, 0x3b4261, 0x3b4261,
-    0xf7768e, 0x9ece6a, 0x16161e,
-];
-const CATPPUCCIN: [u32; 12] = [
-    0x1e1e2e, 0xcdd6f4, 0x6c7086, 0x89b4fa, 0xcba6f7, 0xa6e3a1, 0x313244, 0x45475a, 0x45475a,
-    0xf38ba8, 0xa6e3a1, 0x181825,
-];
-const GRUVBOX: [u32; 12] = [
-    0x282828, 0xebdbb2, 0x928374, 0xfabd2f, 0xd3869b, 0xb8bb26, 0x3c3836, 0x504945, 0x504945,
-    0xfb4934, 0xb8bb26, 0x1d2021,
-];
-const NORD: [u32; 12] = [
-    0x2e3440, 0xd8dee9, 0x616e88, 0x88c0d0, 0xb48ead, 0xa3be8c, 0x3b4252, 0x434c5e, 0x4c566a,
-    0xbf616a, 0xa3be8c, 0x242933,
-];
-const DRACULA: [u32; 12] = [
-    0x282a36, 0xf8f8f2, 0x6272a4, 0xbd93f9, 0xff79c6, 0x50fa7b, 0x343746, 0x44475a, 0x44475a,
-    0xff5555, 0x50fa7b, 0x21222c,
-];
-const ROSEPINE: [u32; 12] = [
-    0x191724, 0xe0def4, 0x6e6a86, 0xc4a7e7, 0xebbcba, 0x9ccfd8, 0x26233a, 0x403d52, 0x403d52,
-    0xeb6f92, 0x9ccfd8, 0x1f1d2e,
-];
 
 impl Default for Theme {
     fn default() -> Self {
-        palette(TOKYONIGHT)
+        Theme::builtin(DEFAULT_THEME).expect("the default theme is built in")
     }
 }
 
 impl Theme {
+    /// # Panics
+    /// Panics when a built-in theme file is invalid; a unit test rules that out.
     #[must_use]
     pub fn builtin(name: &str) -> Option<Theme> {
-        Some(match name {
-            "tokyonight" => palette(TOKYONIGHT),
-            "catppuccin" => palette(CATPPUCCIN),
-            "gruvbox" => palette(GRUVBOX),
-            "nord" => palette(NORD),
-            "dracula" => palette(DRACULA),
-            "rosepine" => palette(ROSEPINE),
-            _ => return None,
-        })
+        let text = builtin_source(name)?;
+        let file = format!("themes/{name}.toml");
+        Some(Theme::parse(&file, text).unwrap_or_else(|e| panic!("{e}")))
+    }
+
+    /// Read `<dir>/<name>.toml`. A missing file gives `None`.
+    ///
+    /// # Errors
+    /// Fails when the file is unreadable or invalid.
+    pub fn load_user(dir: &Path, name: &str) -> Result<Option<Theme>, ThemeError> {
+        if Path::new(name).file_name() != Some(OsStr::new(name)) {
+            return Ok(None);
+        }
+        let path = dir.join(format!("{name}.toml"));
+        let file = path.display().to_string();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Theme::parse(&file, &text).map(Some),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(ThemeError::Io { file, source }),
+        }
+    }
+
+    /// Parse a theme file. `file` only names the source in errors.
+    ///
+    /// # Errors
+    /// Fails on a syntax error, a missing, unknown or non-`#rrggbb` key.
+    pub fn parse(file: &str, text: &str) -> Result<Theme, ThemeError> {
+        let mut table: HashMap<String, String> =
+            toml::from_str(text).map_err(|source| ThemeError::Syntax {
+                file: file.into(),
+                source,
+            })?;
+        let mut color = |key: &'static str| {
+            let value = table.remove(key).ok_or_else(|| ThemeError::MissingKey {
+                file: file.into(),
+                key,
+            })?;
+            parse_color(&value).ok_or_else(|| ThemeError::BadColor {
+                file: file.into(),
+                key,
+                value,
+            })
+        };
+        let theme = Theme {
+            bg: color("bg")?,
+            fg: color("fg")?,
+            dim: color("dim")?,
+            accent: color("accent")?,
+            accent2: color("accent2")?,
+            done: color("done")?,
+            select: color("select")?,
+            hover: color("hover")?,
+            border: color("border")?,
+            danger: color("danger")?,
+            success: color("success")?,
+            bar: color("bar")?,
+        };
+        match table.into_keys().min() {
+            Some(key) => Err(ThemeError::UnknownKey {
+                file: file.into(),
+                key,
+            }),
+            None => Ok(theme),
+        }
     }
 
     /// Override one color by its config name. Returns false for an unknown name.
@@ -132,6 +180,18 @@ pub fn parse_color(text: &str) -> Option<Color> {
 mod tests {
     use super::*;
 
+    const KEYS: [&str; 12] = [
+        "bg", "fg", "dim", "accent", "accent2", "done", "select", "hover", "border", "danger",
+        "success", "bar",
+    ];
+
+    fn theme_text(skip: &str, color: &str) -> String {
+        KEYS.iter()
+            .filter(|key| **key != skip)
+            .flat_map(|key| [*key, " = \"", color, "\"\n"])
+            .collect()
+    }
+
     #[test]
     fn builtin_themes_are_distinct_and_default_is_tokyonight() {
         let all: Vec<Theme> = THEMES.iter().map(|n| Theme::builtin(n).unwrap()).collect();
@@ -143,6 +203,54 @@ mod tests {
         }
         assert_eq!(Theme::default(), all[0]);
         assert_eq!(Theme::builtin("nope"), None);
+    }
+
+    #[test]
+    fn every_builtin_file_sets_every_key_and_names_its_source() {
+        for name in THEMES {
+            let text = builtin_source(name).unwrap();
+            assert!(text.starts_with("# "), "{name} has no source header");
+            for key in KEYS {
+                assert!(
+                    text.lines().any(|l| l.starts_with(&format!("{key} = "))),
+                    "{name} lacks {key}"
+                );
+            }
+            Theme::parse(name, text).unwrap();
+        }
+    }
+
+    #[test]
+    fn parse_errors_name_the_file_and_key() {
+        let missing = Theme::parse("a.toml", &theme_text("fg", "#000000")).unwrap_err();
+        assert_eq!(missing.to_string(), "a.toml: missing key 'fg'");
+        let bad = Theme::parse("a.toml", &theme_text("", "red")).unwrap_err();
+        assert_eq!(bad.to_string(), "a.toml: key 'bg': 'red' is not #rrggbb");
+        let extra = format!("{}nope = \"#000000\"\n", theme_text("", "#000000"));
+        let unknown = Theme::parse("a.toml", &extra).unwrap_err();
+        assert_eq!(unknown.to_string(), "a.toml: unknown key 'nope'");
+        let syntax = Theme::parse("a.toml", "bg = ").unwrap_err();
+        assert!(syntax.to_string().starts_with("a.toml: "), "{syntax}");
+    }
+
+    #[test]
+    fn user_themes_load_from_a_directory() {
+        let dir = std::env::temp_dir().join(format!("yayata-themes-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("dir.toml")).unwrap();
+        std::fs::write(dir.join("mine.toml"), theme_text("", "#010203")).unwrap();
+        std::fs::write(dir.join("broken.toml"), theme_text("bar", "#010203")).unwrap();
+        let mine = Theme::load_user(&dir, "mine").unwrap().unwrap();
+        assert_eq!(mine.bar, Color::Rgb(1, 2, 3));
+        assert!(Theme::load_user(&dir, "absent").unwrap().is_none());
+        assert!(Theme::load_user(&dir, "../mine").unwrap().is_none());
+        let broken = Theme::load_user(&dir, "broken").unwrap_err();
+        assert!(
+            broken.to_string().ends_with("missing key 'bar'"),
+            "{broken}"
+        );
+        let unreadable = Theme::load_user(&dir, "dir").unwrap_err();
+        assert!(matches!(unreadable, ThemeError::Io { .. }));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

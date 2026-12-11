@@ -5,11 +5,13 @@ mod theme;
 
 pub use icons::Icons;
 pub use keys::{Action, Binding, KeyMap, parse_key};
-pub use theme::{THEMES, Theme, parse_color};
+pub use theme::{THEMES, Theme, ThemeError, parse_color};
 
 use ratatui::widgets::BorderType;
 use serde::Deserialize;
 use std::{collections::HashMap, io, path::Path};
+
+const DEFAULT_THEME: &str = "tokyonight";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -70,7 +72,7 @@ struct RawLayout {
 
 impl Default for Config {
     fn default() -> Self {
-        Config::from_raw(&Raw::default())
+        Config::from_raw(&Raw::default(), None)
     }
 }
 
@@ -81,7 +83,7 @@ impl Config {
     /// Fails on an unreadable file or invalid TOML syntax.
     pub fn load(path: &Path) -> Result<Config, ConfigError> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Config::from_toml(&text),
+            Ok(text) => Config::from_toml_in(&text, crate::themes_dir().as_deref()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e.into()),
         }
@@ -92,12 +94,20 @@ impl Config {
     /// # Errors
     /// Fails when `text` is not valid TOML.
     pub fn from_toml(text: &str) -> Result<Config, ConfigError> {
-        Ok(Config::from_raw(&toml::from_str(text)?))
+        Config::from_toml_in(text, None)
     }
 
-    fn from_raw(raw: &Raw) -> Config {
+    /// Like [`Config::from_toml`], with user theme files looked up in `themes_dir`.
+    ///
+    /// # Errors
+    /// Fails when `text` is not valid TOML.
+    pub fn from_toml_in(text: &str, themes_dir: Option<&Path>) -> Result<Config, ConfigError> {
+        Ok(Config::from_raw(&toml::from_str(text)?, themes_dir))
+    }
+
+    fn from_raw(raw: &Raw, themes_dir: Option<&Path>) -> Config {
         let mut warnings = vec![];
-        let (theme_name, theme) = pick_theme(raw, &mut warnings);
+        let (theme_name, theme) = pick_theme(raw, themes_dir, &mut warnings);
         let layout = build_layout(&raw.layout, &mut warnings);
         Config {
             theme_name,
@@ -117,15 +127,33 @@ impl Config {
     }
 }
 
-fn pick_theme(raw: &Raw, warnings: &mut Vec<String>) -> (String, Theme) {
-    let wanted = raw.theme.as_deref().unwrap_or("tokyonight");
-    let (name, mut theme) = if let Some(theme) = Theme::builtin(wanted) {
-        (wanted, theme)
-    } else {
-        warnings.push(format!("unknown theme '{wanted}', using tokyonight"));
-        ("tokyonight", Theme::default())
+fn find_theme(name: &str, themes_dir: Option<&Path>) -> Result<Theme, String> {
+    if let Some(theme) = Theme::builtin(name) {
+        return Ok(theme);
+    }
+    let user = themes_dir.map_or(Ok(None), |dir| Theme::load_user(dir, name));
+    match user {
+        Ok(Some(theme)) => Ok(theme),
+        Ok(None) => Err(format!("unknown theme '{name}'")),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn pick_theme(raw: &Raw, themes_dir: Option<&Path>, warnings: &mut Vec<String>) -> (String, Theme) {
+    let wanted = raw.theme.as_deref().unwrap_or(DEFAULT_THEME);
+    let (name, mut theme) = match find_theme(wanted, themes_dir) {
+        Ok(theme) => (wanted, theme),
+        Err(problem) => {
+            warnings.push(format!("{problem}, using {DEFAULT_THEME}"));
+            (DEFAULT_THEME, Theme::default())
+        }
     };
-    for (key, value) in &raw.colors {
+    apply_colors(&mut theme, &raw.colors, warnings);
+    (name.to_string(), theme)
+}
+
+fn apply_colors(theme: &mut Theme, colors: &HashMap<String, String>, warnings: &mut Vec<String>) {
+    for (key, value) in colors {
         match parse_color(value) {
             None => warnings.push(format!("colors.{key}: '{value}' is not #rrggbb")),
             Some(color) if !theme.set(key, color) => {
@@ -134,7 +162,6 @@ fn pick_theme(raw: &Raw, warnings: &mut Vec<String>) -> (String, Theme) {
             Some(_) => {}
         }
     }
-    (name.to_string(), theme)
 }
 
 fn build_icons(raw: &HashMap<String, String>, warnings: &mut Vec<String>) -> Icons {
@@ -264,6 +291,28 @@ mod tests {
             let c = Config::from_toml(&format!("[layout]\nborder='{name}'")).unwrap();
             assert_eq!(c.layout.border, border);
         }
+    }
+
+    #[test]
+    fn user_theme_files_load_and_bad_ones_warn_with_the_file_name() {
+        let dir = std::env::temp_dir().join(format!("yayata-user-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = include_str!("../../themes/nord.toml").replace("#2e3440", "#000001");
+        std::fs::write(dir.join("mine.toml"), mine).unwrap();
+        std::fs::write(dir.join("bad.toml"), "bg = \"#000000\"").unwrap();
+        let c = Config::from_toml_in("theme='mine'", Some(&dir)).unwrap();
+        assert_eq!(
+            (c.theme_name.as_str(), c.theme.bg),
+            ("mine", Color::Rgb(0, 0, 1))
+        );
+        let c = Config::from_toml_in("theme='bad'", Some(&dir)).unwrap();
+        assert_eq!(c.theme_name, "tokyonight");
+        assert!(
+            c.warnings[0].contains("bad.toml: missing key 'fg'"),
+            "{:?}",
+            c.warnings
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

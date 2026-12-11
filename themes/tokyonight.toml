@@ -1,0 +1,13 @@
+# Tokyo Night, night variant: https://github.com/folke/tokyonight.nvim
+bg = "#1a1b26"
+fg = "#c0caf5"
+dim = "#565f89"
+accent = "#7aa2f7"
+accent2 = "#bb9af7"
+done = "#9ece6a"
+select = "#292e42"
+hover = "#3b4261"
+border = "#3b4261"
+danger = "#f7768e"
+success = "#9ece6a"
+bar = "#16161e"
