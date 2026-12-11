@@ -16,6 +16,11 @@ impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         self.next_event();
         let target = self.hits.at(event.column, event.row);
+        if matches!(event.kind, MouseEventKind::Down(_)) {
+            // a new press starts afresh: a drag left over from a lost release must not survive it
+            self.drag = None;
+            self.tab_drag = None;
+        }
         match event.kind {
             MouseEventKind::Moved => self.hover = target,
             // The wheel must not scroll the list behind the help overlay.
@@ -159,6 +164,7 @@ impl App {
 
     /// The pointer is over the gap after as many tabs as lie left of it.
     fn tab_drag_to(&mut self, column: u16) {
+        self.last_click = None; // moving the pointer ends any double-click in progress
         let gap = self
             .hits
             .iter()

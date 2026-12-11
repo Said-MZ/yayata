@@ -1044,3 +1044,37 @@ fn shift_h_and_l_move_the_active_list() {
     );
     assert_eq!(h.app.list, 0);
 }
+
+#[test]
+fn a_new_press_discards_a_tab_drag_whose_release_was_lost() {
+    let mut h = three_lists();
+    let (first, work) = (h.at(Target::Tab(0)), h.at(Target::Tab(1)));
+    let right_of_work = (work.0 + 4, work.1);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), first);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), right_of_work);
+    // the release never arrives; the user right-clicks the last tab to delete it
+    let home = h.at(Target::Tab(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), home);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), right_of_work);
+    assert_eq!(
+        list_names(&h),
+        ["Inbox", "Work"],
+        "only the delete happened"
+    );
+}
+
+#[test]
+fn clicking_a_tab_right_after_a_tab_drag_is_not_a_double_click() {
+    let mut h = three_lists();
+    let (first, last) = (h.at(Target::Tab(0)), h.at(Target::Tab(2)));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), first);
+    h.mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        (last.0 + 5, last.1),
+    );
+    h.mouse(MouseEventKind::Up(MouseButton::Left), (last.0 + 5, last.1));
+    assert_eq!(list_names(&h), ["Work", "Home", "Inbox"]);
+    h.click(Target::Tab(0)); // the tab now at the pressed index, within 400 ms
+    assert!(h.app.edit.is_none(), "selects instead of renaming");
+    assert_eq!(h.app.list, 0);
+}
