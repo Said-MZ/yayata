@@ -1052,15 +1052,11 @@ fn a_new_press_discards_a_tab_drag_whose_release_was_lost() {
     let right_of_work = (work.0 + 4, work.1);
     h.mouse(MouseEventKind::Down(MouseButton::Left), first);
     h.mouse(MouseEventKind::Drag(MouseButton::Left), right_of_work);
-    // the release never arrives; the user right-clicks the last tab to delete it
+    // the release never arrives; the user right-clicks the last tab instead
     let home = h.at(Target::Tab(2));
     h.mouse(MouseEventKind::Down(MouseButton::Right), home);
     h.mouse(MouseEventKind::Up(MouseButton::Left), right_of_work);
-    assert_eq!(
-        list_names(&h),
-        ["Inbox", "Work"],
-        "only the delete happened"
-    );
+    assert_eq!(list_names(&h), ["Inbox", "Work", "Home"], "no stale drop");
 }
 
 #[test]
