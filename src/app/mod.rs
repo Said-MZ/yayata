@@ -280,8 +280,11 @@ pub struct App {
     /// Screen x of the editing text and its first visible char (set by `ui`), for click-to-place-cursor.
     pub edit_pos: Option<(u16, usize)>,
     pub show_help: bool,
-    /// `p` was pressed and the next key is the priority digit.
-    setting_priority: bool,
+    /// The todo whose priority picker is open.
+    pub prio_pick: Option<usize>,
+    /// When and at which column a click opened the picker, so a double-click on the flag
+    /// does not also pick the chip that was drawn under it.
+    prio_opened: Option<(Instant, u16)>,
     /// The open sort menu and its highlighted row.
     pub sort_menu: Option<usize>,
     pub quit: bool,
@@ -311,7 +314,8 @@ impl App {
             hits: HitMap::default(),
             edit_pos: None,
             show_help: false,
-            setting_priority: false,
+            prio_pick: None,
+            prio_opened: None,
             sort_menu: None,
             quit: false,
             msg: None,
@@ -340,7 +344,7 @@ impl App {
         }
         self.sync_external();
         if matches!(event, Event::Paste(_)) {
-            self.setting_priority = false;
+            self.prio_pick = None;
         }
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
@@ -452,6 +456,7 @@ impl App {
         };
         let anchor = self.anchor();
         self.sort_menu = None; // its rows and list may not exist any more
+        self.prio_pick = None;
         let dropped = self.saver.is_dirty(&self.store);
         self.store = store;
         self.saver.saved_rev = self.store.rev();

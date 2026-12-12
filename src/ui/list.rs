@@ -113,6 +113,12 @@ fn slot(icon: &str) -> u16 {
     (width(icon) + 2).min(MAX_SLOT)
 }
 
+/// Columns of a priority chip with its padding (" P7 ").
+const PRIO_W: u16 = 4;
+
+/// Columns the todo text keeps before the priority slot is dropped from a narrow row.
+const PRIO_MIN_TEXT: u16 = 8;
+
 /// Width of the fold chevron slot that precedes the checkbox.
 const FOLD_W: u16 = 2;
 
@@ -125,6 +131,7 @@ struct Geometry {
     check_w: u16,
     edit_w: u16,
     delete_w: u16,
+    prio_w: u16,
 }
 
 impl Geometry {
@@ -137,6 +144,8 @@ impl Geometry {
             check_w: slot(&icons.checked).max(slot(&icons.unchecked)),
             edit_w: slot(&icons.edit),
             delete_w: slot(&icons.delete),
+            // wide enough for the chip "P7" as well as the idle flag, so the slot never shifts
+            prio_w: slot(&icons.priority).max(PRIO_W),
         }
     }
 
@@ -161,21 +170,23 @@ impl Geometry {
     fn delete_x(&self) -> u16 {
         self.rows.right().saturating_sub(self.delete_w)
     }
+    fn prio_x(&self) -> u16 {
+        self.edit_x().saturating_sub(self.prio_w)
+    }
+    /// The priority slot goes when the todo text would keep fewer than `PRIO_MIN_TEXT` columns.
+    fn show_prio(&self, depth: usize) -> bool {
+        self.prio_x().saturating_sub(1) >= self.text_x(depth) + PRIO_MIN_TEXT
+    }
     fn text_end(&self, depth: usize) -> u16 {
-        self.edit_x().saturating_sub(1).max(self.text_x(depth))
+        let right = if self.show_prio(depth) {
+            self.prio_x()
+        } else {
+            self.edit_x()
+        };
+        right.saturating_sub(1).max(self.text_x(depth))
     }
     fn text_width(&self, depth: usize) -> usize {
         usize::from(self.text_end(depth).saturating_sub(self.text_x(depth)))
-    }
-}
-
-/// " P1" for a priority, or nothing when the row is too narrow to keep a few characters of text.
-fn priority_tag(priority: Option<u8>, room: usize, hidden: usize) -> String {
-    let tag = priority.map(|p| format!(" P{p}")).unwrap_or_default();
-    if room >= hidden + tag.len() + 4 {
-        tag
-    } else {
-        String::new()
     }
 }
 
@@ -237,6 +248,21 @@ impl Painter<'_> {
         self.buf
             .set_string(at, y, &due.text, Style::new().bg(bg).fg(theme.dim));
         x - 1
+    }
+
+    /// The priority chip "P1" in its level's color, or the dim flag while unset.
+    fn paint_priority(&mut self, idx: usize, priority: Option<u8>, y: u16, bg: Color) {
+        let (app, theme) = (self.app, self.app.cfg.theme);
+        let (label, color) = match priority {
+            Some(level) => (
+                format!(" P{level} "),
+                theme.priority[usize::from(level).min(theme.priority.len() - 1)],
+            ),
+            None => (format!(" {} ", app.cfg.icons.priority), theme.dim),
+        };
+        let style = self.icon_style(bg, Target::PrioBtn(idx), color, theme.accent);
+        let label = format!("{label:<w$}", w = usize::from(self.geom.prio_w));
+        self.buf.set_string(self.geom.prio_x(), y, label, style);
     }
 
     /// Icon color: `base`, or `hot` (bold) while the pointer is on `target`.
@@ -306,8 +332,7 @@ impl Painter<'_> {
             } else {
                 String::new()
             };
-            let tag = priority_tag(todo.priority, text_width, hidden.len());
-            let room = text_width.saturating_sub(hidden.len() + tag.len());
+            let room = text_width.saturating_sub(hidden.len());
             let text = fit(&todo.text, room);
             self.buf.set_string(text_x, y, &text, style);
             self.buf.set_string(
@@ -316,12 +341,9 @@ impl Painter<'_> {
                 &hidden,
                 Style::new().bg(bg).fg(theme.accent2),
             );
-            self.buf.set_string(
-                text_x + width(&text) + width(&hidden),
-                y,
-                tag,
-                Style::new().bg(bg).fg(theme.dim),
-            );
+        }
+        if geom.show_prio(depth) {
+            self.paint_priority(idx, todo.priority, y, bg);
         }
         let edit_style = self.icon_style(bg, Target::EditBtn(idx), theme.dim, theme.accent);
         self.buf
@@ -347,6 +369,10 @@ impl Painter<'_> {
             at(text_x, geom.text_end(depth).saturating_sub(text_x) + 1), // the due date is part of the text
             Target::Text(idx),
         );
+        if geom.show_prio(depth) {
+            self.out
+                .hit(at(geom.prio_x(), geom.prio_w), Target::PrioBtn(idx));
+        }
         self.out
             .hit(at(geom.edit_x(), geom.edit_w), Target::EditBtn(idx));
         self.out
