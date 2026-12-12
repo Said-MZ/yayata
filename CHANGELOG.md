@@ -8,7 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Mouse controls for the v0.3.0 features. Every row has a flag (priority), a clock (due date) and a `⋯` button, drawn dim until set. The flag opens a priority picker, the clock opens the due prompt with `Today`, `Tomorrow`, `Next week` and `Clear` chips, and `⋯` opens a row menu.
+- Mouse controls for the v0.3.0 features. Every row has a flag (priority, dim until set), a clock (due date, dim until set) and a `⋯` button. The flag opens a priority picker, the clock opens the due prompt with `Today`, `Tomorrow`, `Next week` and `Clear` chips, and `⋯` opens a row menu.
 - Row menu (click `⋯` or right-click a todo): indent, outdent, move up and down, move to another list, priority, due date, delete.
 - A `Sort` pill in the list header, which becomes a lock with the key while a list is kept sorted. The sort menu rows are clickable.
 - A `countdown` / `date` pill in the list header, shown while the list has a due date.
@@ -64,6 +64,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Several built-in themes, icon presets (nerd, unicode, ascii) and a TOML config for colors, icons, layout and keys.
 - Todos are stored as JSON, with undo and redo.
 
+[Unreleased]: https://github.com/Said-MZ/yayata/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/Said-MZ/yayata/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Said-MZ/yayata/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Said-MZ/yayata/releases/tag/v0.1.0
