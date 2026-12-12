@@ -6,6 +6,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Added
 
 - Mouse controls for the v0.3.0 features. Every row has a flag (priority, dim until set), a clock (due date, dim until set) and a `⋯` button. The flag opens a priority picker, the clock opens the due prompt with `Today`, `Tomorrow`, `Next week` and `Clear` chips, and `⋯` opens a row menu.
@@ -22,6 +24,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Clicking away from an empty due prompt keeps the old date. Enter on an empty prompt still clears it.
 - The key and mouse help lists the mouse gestures first.
 - The `locked: <key>` header text is now the lock pill.
+- The app waits for the data file lock without polling.
+
+### Fixed
+
+- A toggle was lost when a busy command line writer held the data file lock. The app now waits for the lock and applies the change.
 
 ## [0.3.0] - 2026-12-12
 
@@ -64,7 +71,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Several built-in themes, icon presets (nerd, unicode, ascii) and a TOML config for colors, icons, layout and keys.
 - Todos are stored as JSON, with undo and redo.
 
-[Unreleased]: https://github.com/Said-MZ/yayata/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Said-MZ/yayata/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Said-MZ/yayata/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Said-MZ/yayata/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Said-MZ/yayata/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Said-MZ/yayata/releases/tag/v0.1.0
