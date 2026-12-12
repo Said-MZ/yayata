@@ -43,7 +43,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 
 ## Keyboard (defaults)
 
-`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `z` folds (a child folds its parent), `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
+`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `z` folds (a child folds its parent), `p` then a digit `0`-`7` sets the priority (P0 is highest; any other key cancels) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
 
 ## Command line and agent skill
 
@@ -58,7 +58,7 @@ yayata todo move 5 --under 2                    # also --before, --after, --list
 yayata todo indent 4
 ```
 
-Commands are `list` and `todo` plus a verb (`ls add rename rm move` for lists; `ls add done undone edit rm move indent outdent` for todos). Todos are addressed by a stable `id` (shown by `todo ls`), not by position. `--json` prints JSON, and errors go to stderr as `{"error": "..."}` with exit code 1. Run `yayata todo --help` for the details.
+Commands are `list` and `todo` plus a verb (`ls add rename rm move` for lists; `ls add done undone edit priority rm move indent outdent` for todos). Todos are addressed by a stable `id` (shown by `todo ls`), not by position. `--json` prints JSON, and errors go to stderr as `{"error": "..."}` with exit code 1. Run `yayata todo --help` for the details.
 
 To teach an AI agent (Claude Code, or any tool that reads `~/.agents/skills`) to use it, run one line:
 
@@ -98,7 +98,7 @@ down = ["j", "down", "n"]
 
 Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$YAYATA_THEMES`) with the twelve color keys below, each as `"#rrggbb"`, then set `theme = "mytheme"`. Copy one of the [built-in themes](themes) as a start. A missing or bad key shows a warning naming the file and key. The `t` key cycles the built-in themes only.
 
-Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right expanded collapsed`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right indent outdent fold next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
+Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right expanded collapsed`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right indent outdent fold priority clear_priority next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
 
 ## Develop
 

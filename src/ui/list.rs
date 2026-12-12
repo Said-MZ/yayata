@@ -127,6 +127,16 @@ impl Geometry {
     }
 }
 
+/// " P1" for a priority, or nothing when the row is too narrow to keep a few characters of text.
+fn priority_tag(priority: Option<u8>, room: usize, hidden: usize) -> String {
+    let tag = priority.map(|p| format!(" P{p}")).unwrap_or_default();
+    if room >= hidden + tag.len() + 4 {
+        tag
+    } else {
+        String::new()
+    }
+}
+
 struct Painter<'a> {
     buf: &'a mut Buffer,
     app: &'a App,
@@ -226,14 +236,23 @@ impl Painter<'_> {
             } else {
                 String::new()
             };
-            let room = geom.text_width(depth).saturating_sub(hidden.len());
+            let tag = priority_tag(todo.priority, geom.text_width(depth), hidden.len());
+            let room = geom
+                .text_width(depth)
+                .saturating_sub(hidden.len() + tag.len());
             let text = fit(&todo.text, room);
             self.buf.set_string(text_x, y, &text, style);
             self.buf.set_string(
                 text_x + width(&text),
                 y,
-                hidden,
+                &hidden,
                 Style::new().bg(bg).fg(theme.accent2),
+            );
+            self.buf.set_string(
+                text_x + width(&text) + width(&hidden),
+                y,
+                tag,
+                Style::new().bg(bg).fg(theme.dim),
             );
         }
         let edit_style = self.icon_style(bg, Target::EditBtn(idx), theme.dim, theme.accent);

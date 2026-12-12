@@ -24,7 +24,13 @@ pub struct Todo {
     /// todos by it, since positions shift while the app is open. Older files get ids on load.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub id: u64,
+    /// 0 (highest) to `MAX_PRIORITY`; None when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
 }
+
+/// Lowest priority level (P7).
+pub const MAX_PRIORITY: u8 = 7;
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde's skip_serializing_if needs
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
@@ -50,6 +56,7 @@ impl List {
     fn normalize(&mut self) {
         let mut max = 0;
         for todo in &mut self.items {
+            todo.priority = todo.priority.filter(|&p| p <= MAX_PRIORITY);
             todo.depth = todo.depth.min(max);
             max = todo.depth + 1;
         }
@@ -528,6 +535,23 @@ impl Store {
         true
     }
 
+    /// Set or clear a priority (levels above `MAX_PRIORITY` are refused); unchanged is not an
+    /// undo step.
+    pub fn set_priority(&mut self, list: usize, i: usize, priority: Option<u8>) -> bool {
+        if priority.is_some_and(|p| p > MAX_PRIORITY) {
+            return false;
+        }
+        match self.item(list, i) {
+            Some(todo) if todo.priority != priority => {
+                self.snapshot();
+                self.lists[list].items[i].priority = priority;
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
     /// Blank text is rejected (use delete instead); unchanged text is not an undo step.
     pub fn edit(&mut self, list: usize, i: usize, text: &str) -> bool {
         let text = text.trim();
@@ -749,6 +773,38 @@ mod tests {
     }
     fn texts(s: &Store) -> Vec<&str> {
         s.lists[0].items.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn priority_sets_clears_and_is_only_saved_when_set() {
+        let mut s = store();
+        assert!(s.lists[0].items[0].priority.is_none());
+        assert!(
+            !serde_json::to_string(&s.lists[0].items[0])
+                .unwrap()
+                .contains("priority")
+        );
+        for p in 0..=MAX_PRIORITY {
+            assert!(s.set_priority(0, 0, Some(p)));
+            assert_eq!(s.lists[0].items[0].priority, Some(p));
+        }
+        assert!(s.set_priority(0, 0, None));
+        assert_eq!(s.lists[0].items[0].priority, None);
+        assert!(!s.set_priority(0, 0, Some(8)), "above P7 is refused");
+        s.set_priority(0, 0, Some(2));
+        let json = serde_json::to_string(&s.lists[0].items[0]).unwrap();
+        assert!(json.contains("\"priority\":2"));
+        s.undo();
+        assert_eq!(s.lists[0].items[0].priority, None);
+        let mut bad: Todo =
+            serde_json::from_str(r#"{"text":"x","done":false,"priority":9}"#).unwrap();
+        let mut l = List::named("l");
+        l.items.push(std::mem::take(&mut bad));
+        l.normalize();
+        assert_eq!(
+            l.items[0].priority, None,
+            "a hand-edited level above P7 is dropped"
+        );
     }
 
     #[test]

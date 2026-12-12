@@ -248,6 +248,8 @@ pub struct App {
     /// Screen x of the editing text and its first visible char (set by `ui`), for click-to-place-cursor.
     pub edit_pos: Option<(u16, usize)>,
     pub show_help: bool,
+    /// `p` was pressed and the next key is the priority digit.
+    setting_priority: bool,
     pub quit: bool,
     pub msg: Option<Flash>,
     drag: Option<Drag>,
@@ -275,6 +277,7 @@ impl App {
             hits: HitMap::default(),
             edit_pos: None,
             show_help: false,
+            setting_priority: false,
             quit: false,
             msg: None,
             drag: None,
@@ -301,6 +304,9 @@ impl App {
             self.saver.hold();
         }
         self.sync_external();
+        if matches!(event, Event::Paste(_)) {
+            self.setting_priority = false;
+        }
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
             Event::Mouse(mouse) => self.on_mouse(mouse),

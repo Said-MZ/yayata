@@ -2,7 +2,7 @@
 //! `yayata skill install`. Every change runs under the data file's lock and re-reads the
 //! file first, so it is safe while the app is open (the app reloads when the file changes).
 //! Todos are addressed by their stable id, never by position.
-use crate::model::{List, Store, Undo};
+use crate::model::{List, MAX_PRIORITY, Store, Undo};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::Serialize;
@@ -91,6 +91,12 @@ pub enum TodoCmd {
         #[arg(required = true)]
         ids: Vec<u64>,
     },
+    /// Set a todo's priority: 0 (highest) to 7, or "none" to clear it
+    Priority {
+        id: u64,
+        #[arg(value_parser = parse_priority)]
+        level: Level,
+    },
     /// Change a todo's text
     Edit { id: u64, text: String },
     /// Delete todos and their children
@@ -119,6 +125,23 @@ pub enum TodoCmd {
     Indent { id: u64 },
     /// Move a todo out of its parent, to just after the parent
     Outdent { id: u64 },
+}
+
+/// A priority argument; a newtype so clap does not read the Option as an optional argument.
+#[derive(Clone, Copy, Debug)]
+pub struct Level(Option<u8>);
+
+fn parse_priority(s: &str) -> Result<Level, String> {
+    if s.eq_ignore_ascii_case("none") {
+        return Ok(Level(None));
+    }
+    let level = s.strip_prefix(['p', 'P']).unwrap_or(s);
+    match level.parse::<u8>() {
+        Ok(p) if p <= MAX_PRIORITY && level.bytes().all(|b| b.is_ascii_digit()) => {
+            Ok(Level(Some(p)))
+        }
+        _ => Err(format!("priority is 0 to {MAX_PRIORITY} or \"none\"")),
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -189,6 +212,7 @@ struct TodoView {
     depth: usize,
     parent: Option<u64>,
     collapsed: bool,
+    priority: Option<u8>,
 }
 
 fn view(list: &List, i: usize) -> TodoView {
@@ -201,6 +225,7 @@ fn view(list: &List, i: usize) -> TodoView {
         depth: todo.depth,
         parent: list.parent(i).map(|p| list.items[p].id),
         collapsed: todo.collapsed,
+        priority: todo.priority,
     }
 }
 
@@ -252,8 +277,9 @@ fn find_todo(store: &Store, id: u64) -> Result<(usize, usize)> {
 fn human_todo(t: &TodoView) -> String {
     let mark = if t.done { "x" } else { " " };
     let fold = if t.collapsed { " (folded)" } else { "" };
+    let priority = t.priority.map_or(String::new(), |p| format!(" P{p}"));
     format!(
-        "{:>4} {}[{mark}] {}{fold}",
+        "{:>4} {}[{mark}] {}{priority}{fold}",
         t.id,
         "  ".repeat(t.depth),
         t.text
@@ -447,6 +473,11 @@ fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<Reply> {
             }
             let views = ids.iter().map(|&id| view_of(store, id));
             Ok(Reply::Many(views.collect::<Result<_>>()?))
+        }
+        TodoCmd::Priority { id, level } => {
+            let (l, i) = find_todo(store, *id)?;
+            store.set_priority(l, i, level.0);
+            one(store, *id)
         }
         TodoCmd::Edit { id, text } => {
             let (l, i) = find_todo(store, *id)?;

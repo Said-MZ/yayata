@@ -22,6 +22,8 @@ pub enum Action {
     Indent,
     Outdent,
     Fold,
+    Priority,
+    ClearPriority,
     NextList,
     PrevList,
     NewList,
@@ -32,7 +34,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 27] = [
         Action::Quit,
         Action::Down,
         Action::Up,
@@ -51,6 +53,8 @@ impl Action {
         Action::Indent,
         Action::Outdent,
         Action::Fold,
+        Action::Priority,
+        Action::ClearPriority,
         Action::NextList,
         Action::PrevList,
         Action::NewList,
@@ -82,6 +86,8 @@ impl Action {
             Action::Indent => "indent",
             Action::Outdent => "outdent",
             Action::Fold => "fold",
+            Action::Priority => "priority",
+            Action::ClearPriority => "clear_priority",
             Action::NextList => "next_list",
             Action::PrevList => "prev_list",
             Action::NewList => "new_list",
@@ -113,6 +119,8 @@ impl Action {
             Action::Indent => "nest under previous",
             Action::Outdent => "move out of parent",
             Action::Fold => "fold / unfold",
+            Action::Priority => "set priority (then 0-7)",
+            Action::ClearPriority => "clear priority",
             Action::NextList => "next list",
             Action::PrevList => "previous list",
             Action::NewList => "new list",
@@ -143,6 +151,8 @@ impl Action {
             Action::Indent => &[">"],
             Action::Outdent => &["<"],
             Action::Fold => &["z"],
+            Action::Priority => &["p"],
+            Action::ClearPriority => &["P"],
             Action::NextList => &["tab", "l", "right"],
             Action::PrevList => &["backtab", "h", "left"],
             Action::NewList => &["n"],

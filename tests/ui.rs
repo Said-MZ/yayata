@@ -1360,6 +1360,51 @@ fn indent_outdent_and_sibling_moves_by_key_are_saved() {
 }
 
 #[test]
+fn p_then_a_digit_sets_the_priority_tag_and_capital_p_clears_it() {
+    let path = tmp("prio").join("t.json");
+    let mut h = harness_saving(&["a", "b"], path.clone());
+    assert!(!h.screen().contains(" P0"), "{}", h.screen());
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('3'));
+    assert!(h.screen().contains("a P3"), "{}", h.screen());
+    assert_eq!(saved(&path).lists[0].items[0].priority, Some(3));
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Esc); // cancels
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('9')); // not a level: cancels
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Backspace);
+    assert_eq!(saved(&path).lists[0].items[0].priority, Some(3));
+    h.key(KeyCode::Char('p'));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::CONTROL));
+    assert_eq!(
+        saved(&path).lists[0].items[0].priority,
+        Some(3),
+        "ctrl+3 cancels"
+    );
+    h.key(KeyCode::Char('p'));
+    h.click(Target::Text(1)); // a click disarms it
+    h.key(KeyCode::Char('4'));
+    assert_eq!(saved(&path).lists[0].items[1].priority, None);
+    h.key(KeyCode::Char('k'));
+    h.key(KeyCode::Char('j')); // the cancelled key must not leave p armed
+    assert_eq!(h.app.sel, 1);
+    h.key(KeyCode::Char('k'));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT));
+    h.draw();
+    assert_eq!(saved(&path).lists[0].items[0].priority, None);
+    assert!(!h.screen().contains("a P"), "{}", h.screen());
+    h.key(KeyCode::Char('u'));
+    assert_eq!(
+        saved(&path).lists[0].items[0].priority,
+        Some(3),
+        "undo brings it back"
+    );
+}
+
+#[test]
 fn deleting_a_parent_deletes_its_children_and_undo_restores_them() {
     let mut h = tree_harness(&["a:0", "b:1", "c:1", "d:0"]);
     h.click(Target::Del(0));

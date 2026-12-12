@@ -1,6 +1,7 @@
 //! Keyboard handling: configurable vim-style actions, and the inline text editor keys.
 use super::{App, EditKind};
 use crate::config::Action;
+use crate::model::MAX_PRIORITY;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
@@ -19,6 +20,8 @@ impl App {
             self.edit_key(key);
         } else if self.show_help {
             self.show_help = false;
+        } else if self.setting_priority {
+            self.priority_key(key);
         } else if let Some(action) = self.cfg.keys.action_for(&key) {
             self.run(action);
         } else if key.code == KeyCode::Esc {
@@ -36,6 +39,23 @@ impl App {
                 self.quit_now();
             }
             _ => {}
+        }
+    }
+
+    /// `p` was pressed: a digit 0-7 sets the selected todo's priority, any other key cancels.
+    fn priority_key(&mut self, key: KeyEvent) {
+        self.setting_priority = false;
+        self.msg = None;
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let level = match key.code {
+            KeyCode::Char('c') if !plain => return self.quit_now(),
+            KeyCode::Char(c) if plain => c.to_digit(10).and_then(|d| u8::try_from(d).ok()),
+            _ => None,
+        };
+        if let Some(level) = level.filter(|&l| l <= MAX_PRIORITY) {
+            self.store.set_priority(self.list, self.sel, Some(level));
         }
     }
 
@@ -82,6 +102,13 @@ impl App {
                 }
             }
             Action::Fold => self.fold_sel(),
+            Action::Priority => {
+                self.setting_priority = true;
+                self.flash("priority: press 0-7 (0 is highest), anything else cancels");
+            }
+            Action::ClearPriority => {
+                self.store.set_priority(list, sel, None);
+            }
             Action::MoveListLeft => self.move_tab(list.checked_sub(1)),
             Action::MoveListRight => self.move_tab(Some(list + 1)),
             Action::NextList => self.switch_list((list + 1) % self.store.lists.len()),
