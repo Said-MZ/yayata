@@ -119,7 +119,7 @@ impl Action {
             Action::Indent => "nest under previous",
             Action::Outdent => "move out of parent",
             Action::Fold => "fold / unfold",
-            Action::Priority => "cycle priority",
+            Action::Priority => "set priority (then 0-7)",
             Action::ClearPriority => "clear priority",
             Action::NextList => "next list",
             Action::PrevList => "previous list",

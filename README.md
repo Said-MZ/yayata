@@ -43,7 +43,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 
 ## Keyboard (defaults)
 
-`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `z` folds (a child folds its parent), `p` cycles the priority (none, P0 highest, to P7) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
+`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `z` folds (a child folds its parent), `p` then a digit `0`-`7` sets the priority (P0 is highest; any other key cancels) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
 
 ## Command line and agent skill
 

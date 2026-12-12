@@ -552,19 +552,6 @@ impl Store {
         }
     }
 
-    /// Step none -> P0 -> ... -> P7 -> none.
-    pub fn cycle_priority(&mut self, list: usize, i: usize) -> bool {
-        let Some(todo) = self.item(list, i) else {
-            return false;
-        };
-        let next = match todo.priority {
-            None => Some(0),
-            Some(p) if p < MAX_PRIORITY => Some(p + 1),
-            Some(_) => None,
-        };
-        self.set_priority(list, i, next)
-    }
-
     /// Blank text is rejected (use delete instead); unchanged text is not an undo step.
     pub fn edit(&mut self, list: usize, i: usize, text: &str) -> bool {
         let text = text.trim();
@@ -789,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn priority_cycles_clears_and_is_only_saved_when_set() {
+    fn priority_sets_clears_and_is_only_saved_when_set() {
         let mut s = store();
         assert!(s.lists[0].items[0].priority.is_none());
         assert!(
@@ -797,10 +784,12 @@ mod tests {
                 .unwrap()
                 .contains("priority")
         );
-        for want in (0..=MAX_PRIORITY).map(Some).chain([None]) {
-            s.cycle_priority(0, 0);
-            assert_eq!(s.lists[0].items[0].priority, want);
+        for p in 0..=MAX_PRIORITY {
+            assert!(s.set_priority(0, 0, Some(p)));
+            assert_eq!(s.lists[0].items[0].priority, Some(p));
         }
+        assert!(s.set_priority(0, 0, None));
+        assert_eq!(s.lists[0].items[0].priority, None);
         assert!(!s.set_priority(0, 0, Some(8)), "above P7 is refused");
         s.set_priority(0, 0, Some(2));
         let json = serde_json::to_string(&s.lists[0].items[0]).unwrap();

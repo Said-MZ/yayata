@@ -1360,15 +1360,24 @@ fn indent_outdent_and_sibling_moves_by_key_are_saved() {
 }
 
 #[test]
-fn p_cycles_the_priority_tag_and_capital_p_clears_it() {
+fn p_then_a_digit_sets_the_priority_tag_and_capital_p_clears_it() {
     let path = tmp("prio").join("t.json");
     let mut h = harness_saving(&["a", "b"], path.clone());
     assert!(!h.screen().contains(" P0"), "{}", h.screen());
     h.key(KeyCode::Char('p'));
-    assert!(h.screen().contains("a P0"), "{}", h.screen());
+    h.key(KeyCode::Char('3'));
+    assert!(h.screen().contains("a P3"), "{}", h.screen());
+    assert_eq!(saved(&path).lists[0].items[0].priority, Some(3));
     h.key(KeyCode::Char('p'));
-    assert!(h.screen().contains("a P1"), "{}", h.screen());
-    assert_eq!(saved(&path).lists[0].items[0].priority, Some(1));
+    h.key(KeyCode::Esc); // cancels
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('9')); // not a level: cancels
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Backspace);
+    assert_eq!(saved(&path).lists[0].items[0].priority, Some(3));
+    h.key(KeyCode::Char('j')); // the cancelled key must not leave p armed
+    assert_eq!(h.app.sel, 1);
+    h.key(KeyCode::Char('k'));
     h.app
         .on_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT));
     h.draw();
@@ -1377,7 +1386,7 @@ fn p_cycles_the_priority_tag_and_capital_p_clears_it() {
     h.key(KeyCode::Char('u'));
     assert_eq!(
         saved(&path).lists[0].items[0].priority,
-        Some(1),
+        Some(3),
         "undo brings it back"
     );
 }
