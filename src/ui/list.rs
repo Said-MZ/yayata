@@ -60,8 +60,7 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
     // the right-aligned title ends one column before the corner
     let pill_x = (area.right() - 1)
         .saturating_sub(u16::try_from(progress.width() + pill.width()).unwrap_or(u16::MAX));
-    let title_end = area.x + 1 + width(&format!(" {name} "));
-    if pill_x > title_end {
+    if pill_x > area.x {
         let w = u16::try_from(pill.width()).unwrap_or(0);
         out.hit(Rect::new(pill_x, area.y, w, 1), Target::SortBtn);
     }

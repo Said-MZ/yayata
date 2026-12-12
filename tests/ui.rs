@@ -2199,7 +2199,17 @@ fn names(h: &H) -> Vec<String> {
 #[test]
 fn the_sort_pill_opens_a_menu_whose_rows_are_clickable() {
     let mut h = harness(&["pear", "apple", "fig"]);
-    assert!(h.screen().contains("Sort"), "{}", h.screen());
+    let sort = format!(" {} Sort ", h.app.cfg.icons.sort);
+    let (rect, _) = *h
+        .app
+        .hits
+        .iter()
+        .find(|(_, t)| *t == Target::SortBtn)
+        .unwrap();
+    let cells: String = (rect.x..rect.right())
+        .map(|x| h.term.backend().buffer()[(x, rect.y)].symbol().to_string())
+        .collect();
+    assert_eq!(cells, sort, "the hit rect sits on the pill");
     h.click(Target::SortBtn);
     assert!(h.app.sort_menu.is_some());
     h.click(Target::SortRow(1)); // Sort once by Name
@@ -2265,4 +2275,14 @@ fn a_short_terminal_registers_only_the_menu_rows_that_fit() {
         .filter(|(_, t)| matches!(t, Target::SortRow(_)))
         .count();
     assert!(rows > 0 && rows < SortRow::all(false).len(), "{rows}");
+}
+
+#[test]
+fn the_sort_pill_stays_clickable_with_a_long_list_name_in_a_narrow_terminal() {
+    let mut h = harness(&["a"]);
+    h.app.store.rename_list(0, "a very long list name indeed");
+    h.term = Terminal::new(TestBackend::new(40, 12)).unwrap();
+    h.draw();
+    h.click(Target::SortBtn);
+    assert!(h.app.sort_menu.is_some());
 }
