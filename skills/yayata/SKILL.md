@@ -31,6 +31,7 @@ yayata todo undone 3
 yayata todo edit 3 "Buy oat milk"
 yayata todo rm 3 4                      # with their children
 yayata todo move 3 --before 5           # or --after 5, --under 5, --list Later
+yayata todo priority 3 P1             # P0 (highest) to P7, or "none" to clear
 yayata todo indent 3                    # nest under the todo above
 yayata todo outdent 3                   # out of its parent
 ```
@@ -41,7 +42,7 @@ yayata todo outdent 3                   # out of its parent
 
 - `list ls`, `list add|rename|rm|move`: `{"lists": [{"position", "name", "open", "done", "total"}]}`
 - `todo ls`, `todo done|undone`: `{"todos": [{"id", "text", "done", "list", "depth", "parent", "collapsed"}]}`; `parent` is the parent's id or `null`
-- `todo add|edit|move|indent|outdent`: `{"todo": {...}}`
+- `todo add|edit|priority|move|indent|outdent`: `{"todo": {...}}`
 - `todo rm`: `{"deleted": [ids]}`
 
 ## Working well

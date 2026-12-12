@@ -82,6 +82,12 @@ impl App {
                 }
             }
             Action::Fold => self.fold_sel(),
+            Action::Priority => {
+                self.store.cycle_priority(list, sel);
+            }
+            Action::ClearPriority => {
+                self.store.set_priority(list, sel, None);
+            }
             Action::MoveListLeft => self.move_tab(list.checked_sub(1)),
             Action::MoveListRight => self.move_tab(Some(list + 1)),
             Action::NextList => self.switch_list((list + 1) % self.store.lists.len()),

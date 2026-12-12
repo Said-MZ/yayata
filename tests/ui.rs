@@ -1360,6 +1360,23 @@ fn indent_outdent_and_sibling_moves_by_key_are_saved() {
 }
 
 #[test]
+fn p_cycles_the_priority_tag_and_capital_p_clears_it() {
+    let path = tmp("prio").join("t.json");
+    let mut h = harness_saving(&["a", "b"], path.clone());
+    assert!(!h.screen().contains(" P0"), "{}", h.screen());
+    h.key(KeyCode::Char('p'));
+    assert!(h.screen().contains("a P0"), "{}", h.screen());
+    h.key(KeyCode::Char('p'));
+    assert!(h.screen().contains("a P1"), "{}", h.screen());
+    assert_eq!(saved(&path).lists[0].items[0].priority, Some(1));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT));
+    h.draw();
+    assert_eq!(saved(&path).lists[0].items[0].priority, None);
+    assert!(!h.screen().contains("a P"), "{}", h.screen());
+}
+
+#[test]
 fn deleting_a_parent_deletes_its_children_and_undo_restores_them() {
     let mut h = tree_harness(&["a:0", "b:1", "c:1", "d:0"]);
     h.click(Target::Del(0));

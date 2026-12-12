@@ -125,6 +125,18 @@ fn todos_are_added_checked_edited_and_listed_by_stable_id() {
 }
 
 #[test]
+fn priority_is_set_shown_and_cleared() {
+    let s = Sandbox::new("prio");
+    s.ok("todo add a");
+    s.ok("todo priority 1 P2");
+    assert_eq!(s.json("todo ls")["todos"][0]["priority"], 2);
+    assert!(s.ok("todo ls").contains("a P2"));
+    s.ok("todo priority 1 none");
+    assert!(s.json("todo ls")["todos"][0]["priority"].is_null());
+    assert!(s.run("todo priority 1 9").is_err());
+}
+
+#[test]
 fn nesting_moves_and_indent_work_on_ids_and_keep_children_together() {
     let s = Sandbox::new("nest");
     for t in ["plan", "a", "b", "c"] {

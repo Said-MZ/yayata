@@ -226,14 +226,23 @@ impl Painter<'_> {
             } else {
                 String::new()
             };
-            let room = geom.text_width(depth).saturating_sub(hidden.len());
+            let tag = todo.priority.map_or(String::new(), |p| format!(" P{p}"));
+            let room = geom
+                .text_width(depth)
+                .saturating_sub(hidden.len() + tag.len());
             let text = fit(&todo.text, room);
             self.buf.set_string(text_x, y, &text, style);
             self.buf.set_string(
                 text_x + width(&text),
                 y,
-                hidden,
+                &hidden,
                 Style::new().bg(bg).fg(theme.accent2),
+            );
+            self.buf.set_string(
+                text_x + width(&text) + width(&hidden),
+                y,
+                tag,
+                Style::new().bg(bg).fg(theme.dim),
             );
         }
         let edit_style = self.icon_style(bg, Target::EditBtn(idx), theme.dim, theme.accent);
