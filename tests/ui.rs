@@ -1374,6 +1374,12 @@ fn p_cycles_the_priority_tag_and_capital_p_clears_it() {
     h.draw();
     assert_eq!(saved(&path).lists[0].items[0].priority, None);
     assert!(!h.screen().contains("a P"), "{}", h.screen());
+    h.key(KeyCode::Char('u'));
+    assert_eq!(
+        saved(&path).lists[0].items[0].priority,
+        Some(1),
+        "undo brings it back"
+    );
 }
 
 #[test]

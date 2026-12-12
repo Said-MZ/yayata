@@ -41,7 +41,7 @@ yayata todo outdent 3                   # out of its parent
 ## JSON shapes
 
 - `list ls`, `list add|rename|rm|move`: `{"lists": [{"position", "name", "open", "done", "total"}]}`
-- `todo ls`, `todo done|undone`: `{"todos": [{"id", "text", "done", "list", "depth", "parent", "collapsed"}]}`; `parent` is the parent's id or `null`
+- `todo ls`, `todo done|undone`: `{"todos": [{"id", "text", "done", "list", "depth", "parent", "collapsed", "priority"}]}`; `parent` is the parent's id or `null`, `priority` is 0 to 7 or `null`
 - `todo add|edit|priority|move|indent|outdent`: `{"todo": {...}}`
 - `todo rm`: `{"deleted": [ids]}`
 

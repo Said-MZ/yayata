@@ -135,7 +135,7 @@ fn parse_priority(s: &str) -> Result<Level, String> {
     if s.eq_ignore_ascii_case("none") {
         return Ok(Level(None));
     }
-    let level = s.trim_start_matches(['p', 'P']);
+    let level = s.strip_prefix(['p', 'P']).unwrap_or(s);
     match level.parse::<u8>() {
         Ok(p) if p <= MAX_PRIORITY => Ok(Level(Some(p))),
         _ => Err(format!("priority is 0 to {MAX_PRIORITY} or \"none\"")),
