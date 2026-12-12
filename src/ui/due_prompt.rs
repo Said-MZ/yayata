@@ -52,7 +52,13 @@ pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, out: &mut Out) {
             .add_modifier(Modifier::BOLD),
     );
     let text_x = row.x + width(LABEL);
-    let room = row.width.saturating_sub(width(LABEL) + preview_w).max(1);
+    // the preview only shows when the typed text keeps at least 8 columns
+    let text_room = row.width.saturating_sub(width(LABEL));
+    let room = if text_room >= preview_w + 8 {
+        text_room - preview_w
+    } else {
+        text_room.max(1)
+    };
     let window = edit.window(usize::from(room));
     buf.set_string(
         text_x,
@@ -61,7 +67,7 @@ pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, out: &mut Out) {
         Style::new().bg(theme.hover).fg(theme.fg),
     );
     let preview_x = row.right().saturating_sub(preview_w);
-    if preview_x > text_x {
+    if preview_x >= text_x + room {
         buf.set_string(
             preview_x,
             y,

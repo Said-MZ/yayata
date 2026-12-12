@@ -605,6 +605,10 @@ impl App {
             self.edit = Some(Edit::new(kind, text));
             if kind == EditKind::NewTodo {
                 self.view.show_row(self.visible().len()); // the add row is where typing happens
+            } else if let EditKind::Due(i) = kind
+                && let Some(row) = self.row_of(i)
+            {
+                self.view.show_row(row); // the prompt is drawn over the todo's row
             }
         }
     }
@@ -638,8 +642,14 @@ impl App {
                 .inspect(|&i| self.switch_list(i))
                 .is_some(),
             EditKind::RenameList(i) => self.store.rename_list(i, text),
-            EditKind::Due(i) => crate::due::parse(text, chrono::Local::now())
-                .is_ok_and(|due| self.store.set_due(list, i, due)),
+            EditKind::Due(i) => {
+                if let Ok(due) = crate::due::parse(text, chrono::Local::now()) {
+                    self.store.set_due(list, i, due)
+                } else {
+                    self.flash("due date not understood, nothing changed");
+                    false
+                }
+            }
         };
         applied.then_some(edit.kind)
     }
