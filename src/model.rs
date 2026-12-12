@@ -91,6 +91,11 @@ sort_keys! {
         rank(a).cmp(&rank(b))
     };
     Name, "Name", |a: &Todo, b: &Todo| a.text.to_lowercase().cmp(&b.text.to_lowercase());
+    // earliest due first, todos without a due date last
+    Due, "Due date", |a: &Todo, b: &Todo| {
+        let rank = |t: &Todo| t.due.map_or((true, 0), |d| (false, d));
+        rank(a).cmp(&rank(b))
+    };
     // open before done
     Status, "Status", |a: &Todo, b: &Todo| a.done.cmp(&b.done);
 }
@@ -1000,6 +1005,20 @@ mod tests {
             "already sorted is not a change"
         );
         assert_eq!(s.locked(0), None, "sort once does not lock");
+    }
+
+    #[test]
+    fn due_sort_puts_earliest_first_and_undated_last() {
+        let mut s = stree(&["late:0", "none:0", "soon:0", "none2:0", "kid:1"]);
+        for (i, due) in [(0, Some(200)), (2, Some(100)), (4, Some(1))] {
+            s.lists[0].items[i].due = due;
+        }
+        assert!(s.sort_list(0, SortKey::Due, false));
+        assert_eq!(
+            sshape(&s),
+            ["soon:0", "late:0", "none:0", "none2:0", "kid:1"],
+            "earliest first, none last in order, the child stays under its parent none2"
+        );
     }
 
     #[test]

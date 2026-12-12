@@ -1442,7 +1442,7 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
     h.key(KeyCode::Char('K'));
     assert_eq!(h.texts(), ["fig", "apple", "pear"]);
 
-    pick_sort(&mut h, 4); // Keep sorted by Name
+    pick_sort(&mut h, 5); // Keep sorted by Name
     assert!(h.screen().contains("locked: Name"), "{}", h.screen());
     assert_eq!(
         saved(&path).lists[0].sort,
@@ -1468,7 +1468,7 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
     assert_eq!(h.app.sel, 3);
 
     h.key(KeyCode::Char('s'));
-    for _ in 0..6 {
+    for _ in 0..8 {
         h.key(KeyCode::Char('j'));
     }
     h.key(KeyCode::Enter); // Unlock
@@ -1484,7 +1484,7 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
 #[test]
 fn undo_follows_the_todo_and_the_sort_menu_ignores_the_wheel() {
     let mut h = harness(&["b", "a", "c"]);
-    pick_sort(&mut h, 3); // Keep sorted by Priority (all tied: order stays)
+    pick_sort(&mut h, 4); // Keep sorted by Priority (all tied: order stays)
     h.key(KeyCode::Char('p'));
     h.key(KeyCode::Char('0')); // b gets P0 and stays first
     h.key(KeyCode::Char('j'));
@@ -1511,7 +1511,7 @@ fn undo_follows_the_todo_and_the_sort_menu_ignores_the_wheel() {
 #[test]
 fn a_locked_list_refuses_dragging() {
     let mut h = harness(&["b", "a"]);
-    pick_sort(&mut h, 4); // Keep sorted by Name
+    pick_sort(&mut h, 5); // Keep sorted by Name
     let from = h.at(Target::Handle(0));
     let to = (from.0, from.1 + 1);
     h.mouse(MouseEventKind::Down(MouseButton::Left), from);
