@@ -32,7 +32,12 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 | Click the checkbox | Check or uncheck |
 | Click `+ Add todo` (or the Add button) | Add. Enter adds and keeps the box open. Esc stops. |
 | Double-click the text, or click the pencil | Edit inline. Enter or a click elsewhere saves. Esc cancels. |
-| Click the cross, or right-click a todo | Ask to delete (with its children) (the prompt keys are fixed to Enter and Esc, not the key map). Click Delete or press Enter to confirm; click Cancel, click elsewhere or press Esc to keep it. Undo with `u` or the Undo button. |
+| Click the flag (or the `P1` chip) on a row | Pick the priority: a row of chips `none`, `P0` ... `P7` replaces the row. Click one, or press `0`-`7` (`-` clears). Click elsewhere or press Esc to leave it. Chips are colored from P0 red to P5 blue; P6 and P7 are dim. |
+| Click the clock (or the due date) on a row | Set the due date. Click one of `Today` (18:00), `Tomorrow` (09:00), `Next week` (Monday 09:00) or `Clear`, or type a date (`3d`, `fri 18:00`) and press Enter. Clicking away from an empty prompt keeps the old date. |
+| Click `Sort` (or the lock) in the list header | Open the sort menu, then click a row: sort once, keep sorted, or Unlock. Esc or a click outside closes it. |
+| Click `countdown` / `date` in the list header | Switch how due dates show on the rows. Only shown while the list has a due date. |
+| Click the cross | Ask to delete (with its children) (the prompt keys are fixed to Enter and Esc, not the key map). Click Delete or press Enter to confirm; click Cancel, click elsewhere or press Esc to keep it. Undo with `u` or the Undo button. |
+| Click `⋯` on a row, or right-click a todo | Row menu: Indent, Outdent, Move up, Move down, Move to list, Priority, Due date, Delete (still asks first). Click a line; Esc or a click outside closes it. |
 | Drag the handle or the text | Reorder (one undo step). Drag sideways too (a few columns, so a wobble does nothing): right nests under the todo above, left moves out of the parent. A todo dragged past an open parent stays at its own level; pull it sideways to nest it. Any key cancels a drag. Children travel with their parent. The lifted row turns solid, the new parent is outlined, and the status line says where it lands. |
 | Click the chevron | Fold or unfold a todo's children (undo reverts it) |
 | Mouse wheel | Scroll. Over the tabs it switches list. |
@@ -43,7 +48,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 
 ## Keyboard (defaults)
 
-`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `s` opens the sort menu (`j`/`k`, `enter`, `esc`), `z` folds (a child folds its parent), `p` then a digit `0`-`7` sets the priority (P0 is highest; any other key cancels) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
+`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `s` opens the sort menu (`j`/`k`, `enter`, `esc`), `z` folds (a child folds its parent), `p` opens the priority picker (then a digit `0`-`7`, P0 is highest; any other key closes it) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
 
 ## Command line and agent skill
 
@@ -96,9 +101,9 @@ quit = ["q", "ctrl+q"]
 down = ["j", "down", "n"]
 ```
 
-Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$YAYATA_THEMES`) with the twelve color keys below, each as `"#rrggbb"`, then set `theme = "mytheme"`. Copy one of the [built-in themes](themes) as a start. A missing or bad key shows a warning naming the file and key. The `t` key cycles the built-in themes only.
+Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$YAYATA_THEMES`) with the twelve color keys below, each as `"#rrggbb"` (and optionally `p0` ... `p7` for the priority chips), then set `theme = "mytheme"`. Copy one of the [built-in themes](themes) as a start. A missing or bad key shows a warning naming the file and key. The `t` key cycles the built-in themes only.
 
-Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right expanded collapsed priority due sort lock more`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right indent outdent fold priority clear_priority next_list prev_list new_list rename_list delete_list due_date due_view theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
+Colors: `bg fg dim accent accent2 done select hover border danger success bar`, and the optional priority colors `p0 p1 p2 p3 p4 p5 p6 p7` (defaults from red to blue, darker on a light background; `p6` and `p7` default to `dim`). Icons: `checked unchecked add delete edit handle list sep_left sep_right expanded collapsed priority due sort lock more`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right indent outdent fold priority clear_priority next_list prev_list new_list rename_list delete_list due_date due_view theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
 
 ## Develop
 

@@ -4,6 +4,25 @@ All notable changes to yayata are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Mouse controls for the v0.3.0 features. Every row has a flag (priority, dim until set), a clock (due date, dim until set) and a `⋯` button. The flag opens a priority picker, the clock opens the due prompt with `Today`, `Tomorrow`, `Next week` and `Clear` chips, and `⋯` opens a row menu.
+- Row menu (click `⋯` or right-click a todo): indent, outdent, move up and down, move to another list, priority, due date, delete.
+- A `Sort` pill in the list header, which becomes a lock with the key while a list is kept sorted. The sort menu rows are clickable.
+- A `countdown` / `date` pill in the list header, shown while the list has a due date.
+- Priority chips are colored by level, from red (P0) to blue (P5). Theme files and `[colors]` accept optional `p0` to `p7` keys.
+- Icons `priority`, `due`, `sort`, `lock` and `more`.
+
+### Changed
+
+- Right-click on a todo opens the row menu; Delete is a line in it and still asks first. The `d` key and the cross are unchanged.
+- The priority tag after the todo text is now a chip beside the pencil. `p` opens the picker.
+- Clicking away from an empty due prompt keeps the old date. Enter on an empty prompt still clears it.
+- The key and mouse help lists the mouse gestures first.
+- The `locked: <key>` header text is now the lock pill.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added
@@ -45,6 +64,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Several built-in themes, icon presets (nerd, unicode, ascii) and a TOML config for colors, icons, layout and keys.
 - Todos are stored as JSON, with undo and redo.
 
+[Unreleased]: https://github.com/Said-MZ/yayata/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/Said-MZ/yayata/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Said-MZ/yayata/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Said-MZ/yayata/releases/tag/v0.1.0

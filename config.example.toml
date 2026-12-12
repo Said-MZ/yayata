@@ -24,6 +24,9 @@ due_format = "%b %d %H:%M"
 # danger = "#f7768e"  # delete hover
 # success = "#9ece6a" # checkbox hover
 # bar = "#16161e"     # status line background
+# p0 = "#f4525c"     # priority chip colors, urgent to calm: p0 red ... p5 blue, p6 and p7 use dim
+# p1 = "#f2733f"
+# p5 = "#5aa9f0"
 
 [icons]
 preset = "nerd"       # nerd | unicode (no Nerd Font needed) | ascii (any terminal)
