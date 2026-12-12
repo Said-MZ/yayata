@@ -5,7 +5,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
 };
 use yayata::{
-    app::{App, Button, EditKind, Pending, SortRow, Target},
+    app::{App, Button, EditKind, MenuEntry, Pending, SortRow, Target},
     config::Config,
     due::Preset,
     model::{List, Store, Todo},
@@ -862,8 +862,16 @@ fn right_click_on_a_todo_asks_then_deletes() {
     let p = h.at(Target::Text(1));
     h.mouse(MouseEventKind::Down(MouseButton::Right), p);
     assert_eq!(h.texts(), ["a", "b"]);
+    pick_last_menu_line(&mut h); // Delete
+    assert!(h.app.confirm.is_some(), "the menu still asks first");
     h.click(Target::ConfirmDelete);
     assert_eq!(h.texts(), ["a"]);
+}
+
+/// Click the last line of the open row menu, which is Delete.
+fn pick_last_menu_line(h: &mut H) {
+    let last = h.app.menu_entries().len() - 1;
+    h.click(Target::MenuItem(last));
 }
 
 #[test]
@@ -940,7 +948,7 @@ fn opening_the_prompt_cancels_a_held_drag() {
     h.mouse(MouseEventKind::Down(MouseButton::Left), from); // mouse-up never arrives
     let p = h.at(Target::Text(1));
     h.mouse(MouseEventKind::Down(MouseButton::Right), p);
-    assert!(h.app.confirm.is_some());
+    assert!(h.app.row_menu.is_some());
     assert!(!h.app.dragging());
     let to = h.at(Target::Handle(2));
     h.mouse(MouseEventKind::Drag(MouseButton::Left), to);
@@ -961,10 +969,12 @@ fn right_click_on_a_todo_while_naming_a_list_asks_about_that_todo() {
     h.mouse(MouseEventKind::Down(MouseButton::Right), p);
     assert_eq!(h.app.store.lists.len(), 3, "the new list is still created");
     assert_eq!(h.app.list, 0, "the clicked list stays shown");
-    assert_eq!(h.app.confirm, Some(Pending::Todo(1)));
+    assert_eq!(h.app.row_menu.as_ref().map(|m| m.todo), Some(1));
     h.key(KeyCode::Esc);
     assert_eq!(h.app.sel, 0, "cancel keeps the selection");
     h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    pick_last_menu_line(&mut h);
+    assert_eq!(h.app.confirm, Some(Pending::Todo(1)));
     h.click(Target::ConfirmDelete);
     assert_eq!(h.texts(), ["a"]);
 }
@@ -2353,4 +2363,191 @@ fn both_header_pills_stay_on_their_hit_rects_in_a_narrow_terminal() {
             assert!(cells.contains(word), "{width}: {target:?} {cells:?}");
         }
     }
+}
+
+fn menu_index(h: &H, entry: MenuEntry) -> usize {
+    h.app
+        .menu_entries()
+        .iter()
+        .position(|e| *e == entry)
+        .unwrap()
+}
+
+fn pick(h: &mut H, entry: MenuEntry) {
+    let i = menu_index(h, entry);
+    h.click(Target::MenuItem(i));
+}
+
+#[test]
+fn every_row_has_a_more_button_and_the_menu_moves_and_nests_todos() {
+    let mut h = harness(&["a", "b", "c"]);
+    let more = h.app.cfg.icons.more.clone();
+    assert!(h.screen().matches(&more).count() >= 3, "{}", h.screen());
+    h.click(Target::MoreBtn(1));
+    assert!(h.screen().contains("Move to list"), "{}", h.screen());
+    assert_eq!(h.app.sel, 0, "opening the menu does not move the selection");
+    pick(&mut h, MenuEntry::Indent);
+    assert!(h.app.row_menu.is_none());
+    assert_eq!(h.app.store.lists[0].items[1].depth, 1, "b nested under a");
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::Outdent);
+    assert_eq!(h.app.store.lists[0].items[1].depth, 0);
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::MoveUp);
+    assert_eq!(h.texts(), ["b", "a", "c"]);
+    h.click(Target::MoreBtn(0));
+    pick(&mut h, MenuEntry::MoveDown);
+    assert_eq!(h.texts(), ["a", "b", "c"]);
+}
+
+#[test]
+fn the_menu_opens_priority_due_and_delete_for_its_row() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::Priority);
+    assert_eq!(h.app.prio_pick, Some(1));
+    h.key(KeyCode::Esc);
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::Due);
+    assert!(matches!(
+        h.app.edit.as_ref().map(|e| e.kind),
+        Some(EditKind::Due(1))
+    ));
+    h.key(KeyCode::Esc);
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::Delete);
+    assert_eq!(h.app.confirm, Some(Pending::Todo(1)));
+}
+
+#[test]
+fn move_to_list_swaps_the_lines_for_the_other_lists_and_moves_the_todo() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::MoreBtn(0));
+    pick(&mut h, MenuEntry::MoveTo);
+    assert_eq!(h.app.menu_entries(), [MenuEntry::List(1)]);
+    assert!(h.screen().contains("Work"), "{}", h.screen());
+    h.click(Target::MenuItem(0));
+    assert_eq!(h.texts(), ["b"]);
+    assert_eq!(h.app.store.lists[1].items[0].text, "a");
+    assert!(h.app.msg.as_ref().unwrap().text.contains("Work"));
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.texts(), ["a", "b"], "one undo step");
+}
+
+#[test]
+fn right_click_opens_the_menu_and_it_closes_on_esc_outside_right_click_and_wheel() {
+    let mut h = harness(&["a", "b"]);
+    let text = h.at(Target::Text(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), text);
+    assert!(h.app.row_menu.is_some());
+    h.key(KeyCode::Esc);
+    assert!(h.app.row_menu.is_none());
+    h.mouse(MouseEventKind::Down(MouseButton::Right), text);
+    let outside = h.at(Target::Btn(Button::Help));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), outside);
+    assert!(h.app.row_menu.is_none() && !h.app.show_help);
+    h.mouse(MouseEventKind::Down(MouseButton::Right), text);
+    let menu = h
+        .app
+        .hits
+        .iter()
+        .find(|(_, t)| *t == Target::MenuPopup)
+        .unwrap()
+        .0;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (menu.x, menu.y));
+    assert!(
+        h.app.row_menu.is_some(),
+        "a click on the popup frame keeps it"
+    );
+    h.mouse(MouseEventKind::Down(MouseButton::Right), text);
+    assert!(h.app.row_menu.is_none(), "right-click closes");
+    h.mouse(MouseEventKind::Down(MouseButton::Right), text);
+    h.mouse(MouseEventKind::ScrollDown, text);
+    assert!(h.app.row_menu.is_none(), "the wheel closes");
+}
+
+#[test]
+fn the_menu_highlight_follows_the_pointer_and_takes_keys() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::MoreBtn(0));
+    let p = h.at(Target::MenuItem(2));
+    h.mouse(MouseEventKind::Moved, p);
+    assert_eq!(h.app.row_menu.as_ref().unwrap().at, 2);
+    h.key(KeyCode::Char('k'));
+    h.key(KeyCode::Up);
+    h.key(KeyCode::Up);
+    assert_eq!(h.app.row_menu.as_ref().unwrap().at, 0);
+    h.key(KeyCode::Char('j'));
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Char('x')); // other keys do nothing
+    assert_eq!(h.app.row_menu.as_ref().unwrap().at, 2);
+    h.key(KeyCode::Char('q'));
+    assert!(h.app.row_menu.is_none());
+    h.click(Target::MoreBtn(0));
+    for _ in 0..4 {
+        h.key(KeyCode::Down);
+    }
+    h.key(KeyCode::Enter); // Move to list
+    assert!(h.app.row_menu.as_ref().unwrap().lists);
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(h.app.quit);
+}
+
+#[test]
+fn the_menu_has_no_move_to_list_with_one_list_and_a_locked_list_refuses_moves() {
+    let mut h = harness(&["b", "a"]);
+    h.app.store.delete_list(1);
+    h.draw();
+    h.click(Target::MoreBtn(0));
+    assert!(!h.app.menu_entries().contains(&MenuEntry::MoveTo));
+    h.key(KeyCode::Esc);
+    h.app.store.sort_list(0, yayata::model::SortKey::Name, true);
+    h.draw();
+    h.click(Target::MoreBtn(0));
+    pick(&mut h, MenuEntry::MoveDown);
+    assert!(h.app.msg.as_ref().unwrap().text.contains("kept sorted"));
+}
+
+#[test]
+fn the_menu_opens_above_the_pointer_near_the_bottom_and_stays_on_screen() {
+    let items: Vec<String> = (0..40).map(|n| format!("todo {n}")).collect();
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    h.key(KeyCode::Char('G'));
+    let more = h.at(Target::MoreBtn(39));
+    h.click(Target::MoreBtn(39));
+    let menu = h
+        .app
+        .hits
+        .iter()
+        .find(|(_, t)| *t == Target::MenuPopup)
+        .unwrap()
+        .0;
+    assert!(menu.bottom() <= more.1 + 1, "{menu:?} above row {}", more.1);
+    assert!(menu.right() <= 90 && menu.y < more.1);
+}
+
+#[test]
+fn cancelling_after_the_menu_keeps_the_selection_and_a_paste_or_narrow_row_is_safe() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::Delete);
+    h.key(KeyCode::Esc); // cancel the delete prompt
+    assert_eq!(
+        h.app.sel, 0,
+        "delete then cancel does not move the selection"
+    );
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::MoveTo);
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.sel, 0, "nor does move-to then Esc");
+    h.click(Target::MoreBtn(1));
+    h.app
+        .on_event(ratatui::crossterm::event::Event::Paste("x".into()));
+    assert!(h.app.row_menu.is_none(), "a paste closes it");
+    h.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
+    h.draw();
+    h.click(Target::MoreBtn(0));
+    assert!(h.screen().contains("Indent"), "{}", h.screen());
 }

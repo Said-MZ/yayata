@@ -6,6 +6,7 @@ mod due_prompt;
 mod help;
 mod list;
 mod prio_picker;
+mod row_menu;
 mod sort;
 mod status;
 mod tabs;
@@ -135,6 +136,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
         help::draw(frame, app, area);
     }
     sort::draw(frame, app, area, &mut out);
+    row_menu::draw(frame, app, area, &mut out);
     if let Some(cursor) = out.cursor {
         frame.set_cursor_position(cursor);
     }

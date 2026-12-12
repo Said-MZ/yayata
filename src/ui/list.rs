@@ -201,6 +201,7 @@ struct Geometry {
     edit_w: u16,
     delete_w: u16,
     prio_w: u16,
+    more_w: u16,
 }
 
 impl Geometry {
@@ -213,6 +214,7 @@ impl Geometry {
             check_w: slot(&icons.checked).max(slot(&icons.unchecked)),
             edit_w: slot(&icons.edit),
             delete_w: slot(&icons.delete),
+            more_w: slot(&icons.more),
             // wide enough for the chip "P7" as well as the idle flag, so the slot never shifts
             prio_w: slot(&icons.priority).max(PRIO_W),
         }
@@ -236,8 +238,11 @@ impl Geometry {
     fn edit_x(&self) -> u16 {
         self.delete_x().saturating_sub(self.edit_w)
     }
+    fn more_x(&self) -> u16 {
+        self.rows.right().saturating_sub(self.more_w)
+    }
     fn delete_x(&self) -> u16 {
-        self.rows.right().saturating_sub(self.delete_w)
+        self.more_x().saturating_sub(self.delete_w)
     }
     fn prio_x(&self) -> u16 {
         self.edit_x().saturating_sub(self.prio_w)
@@ -430,6 +435,13 @@ impl Painter<'_> {
         let edit_style = self.icon_style(bg, Target::EditBtn(idx), theme.dim, theme.accent);
         self.buf
             .set_string(geom.edit_x(), y, format!(" {} ", icons.edit), edit_style);
+        let more_style = self.icon_style(bg, Target::MoreBtn(idx), theme.dim, theme.accent);
+        self.buf.set_string(
+            geom.more_x(),
+            y,
+            fit(&format!(" {} ", icons.more), usize::from(geom.more_w)),
+            more_style,
+        );
         let delete_style = self.icon_style(bg, Target::Del(idx), theme.dim, theme.danger);
         self.buf.set_string(
             geom.delete_x(),
@@ -472,6 +484,8 @@ impl Painter<'_> {
             .hit(at(geom.edit_x(), geom.edit_w), Target::EditBtn(idx));
         self.out
             .hit(at(geom.delete_x(), geom.delete_w), Target::Del(idx));
+        self.out
+            .hit(at(geom.more_x(), geom.more_w), Target::MoreBtn(idx));
     }
 
     /// While a todo is dragged: the todo itself is lifted (solid accent row) and the todo it

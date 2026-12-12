@@ -16,7 +16,10 @@ const MOUSE_HELP: [(&str, &str); 8] = [
     ("click chevron", "fold / unfold"),
     ("drag tab", "reorder lists"),
     ("right-click tab", "delete list (asks first)"),
-    ("right-click todo", "delete todo (asks first)"),
+    (
+        "right-click todo",
+        "row menu: indent, move, priority, due, delete",
+    ),
     ("wheel", "scroll / switch list"),
 ];
 
