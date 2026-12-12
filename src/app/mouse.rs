@@ -235,6 +235,7 @@ impl App {
                 self.start_edit(EditKind::Due(i));
             }
             Target::SortBtn => self.sort_menu = Some(0),
+            Target::DueViewBtn => self.toggle_due_view(),
             Target::Del(i) => {
                 self.ask_delete_todo(i);
             }

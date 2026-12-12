@@ -34,6 +34,8 @@ pub enum Target {
     PrioPick(Option<u8>),
     AddRow,
     Btn(Button),
+    /// The countdown / date toggle in the list header.
+    DueViewBtn,
     /// The Sort / lock pill in the list header.
     SortBtn,
     /// The open sort menu's popup (a click on it that misses a row keeps it open).
