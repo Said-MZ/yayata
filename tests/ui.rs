@@ -1890,6 +1890,22 @@ fn due_dates_show_dim_on_the_row_toggle_view_and_mark_overdue() {
     h.key(KeyCode::Char('T'));
     assert!(h.screen().contains("3d"));
 
+    let x = screen
+        .lines()
+        .find(|l| l.contains("soon"))
+        .unwrap()
+        .find("3d")
+        .unwrap();
+    let y = screen.lines().position(|l| l.contains("soon")).unwrap();
+    let (x, y) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (x, y));
+    h.mouse(MouseEventKind::Up(MouseButton::Left), (x, y));
+    assert_eq!(
+        h.app.sel, 0,
+        "clicking the date acts like clicking the text"
+    );
+
     h.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
     h.draw(); // too narrow for text and date: the date is dropped, nothing panics
+    assert!(!h.screen().contains("3d"), "the date yields to the text");
 }

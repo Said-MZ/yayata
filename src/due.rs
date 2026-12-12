@@ -31,10 +31,10 @@ pub fn countdown(due: i64, now: i64) -> (String, bool) {
         (3600, "h"),
     ];
     let secs = due.saturating_sub(now).saturating_abs();
-    let (n, unit) = UNITS
-        .iter()
-        .find(|(size, _)| secs >= *size)
-        .map_or((secs / 60, "m"), |(size, unit)| (secs / size, unit));
+    let (n, unit) = UNITS.iter().find(|(size, _)| secs >= *size).map_or(
+        ((secs / 60).max(i64::from(secs > 0)), "m"),
+        |(size, unit)| (secs / size, unit),
+    );
     (format!("{n}{unit}"), due < now)
 }
 
@@ -47,7 +47,10 @@ pub fn absolute(due: i64, format: &str) -> String {
 /// Whether `format` is a valid strftime string (an invalid one would panic when formatted).
 #[must_use]
 pub fn valid_format(format: &str) -> bool {
-    !format.is_empty() && !StrftimeItems::new(format).any(|item| item == Item::Error)
+    // control characters (%n, %t) would corrupt the row when drawn
+    !format.is_empty()
+        && !StrftimeItems::new(format).any(|item| item == Item::Error)
+        && !absolute(0, format).chars().any(char::is_control)
 }
 
 /// A stored due date as local time; None when out of range.
@@ -83,7 +86,8 @@ mod tests {
         assert_eq!(c(3 * 86_400 + 5000), ("3d".into(), false));
         assert_eq!(c(5 * 3600 + 59), ("5h".into(), false));
         assert_eq!(c(12 * 60 + 30), ("12m".into(), false));
-        assert_eq!(c(10), ("0m".into(), false));
+        assert_eq!(c(10), ("1m".into(), false), "under a minute rounds up");
+        assert_eq!(c(0), ("0m".into(), false));
         assert_eq!(
             c(-2 * 86_400),
             ("2d".into(), true),
@@ -98,6 +102,7 @@ mod tests {
         assert!(valid_format("%b %d %H:%M"));
         assert!(!valid_format("%Q"));
         assert!(!valid_format(""));
+        assert!(!valid_format("%d%n%b"), "control characters are refused");
     }
 
     #[test]

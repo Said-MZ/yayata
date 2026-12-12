@@ -344,7 +344,7 @@ impl Painter<'_> {
         self.out
             .hit(at(geom.check_x(depth), geom.check_w), Target::Check(idx));
         self.out.hit(
-            at(text_x, text_end.saturating_sub(text_x) + 1),
+            at(text_x, geom.text_end(depth).saturating_sub(text_x) + 1), // the due date is part of the text
             Target::Text(idx),
         );
         self.out
