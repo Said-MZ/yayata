@@ -9,10 +9,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 
 - Priority per todo, from P0 (highest) to P7. Press `p` then a digit `0`-`7` to set it. Press `P` to clear it. The row shows a dim tag such as `P1`.
-- Sort menu. Press `s` to sort a list by priority, name, status or due date, once or kept sorted. A list kept sorted shows `locked: <key>` in its title and keeps its order after restart. Press `s` again to unlock.
+- Sort menu. Press `s` to sort a list by priority, name, status or due date, once or kept sorted. A list kept sorted shows `locked: <key>` in its title and keeps its order after restart. Press `s` and pick Unlock to go back to manual order.
 - Due date per todo. Press `w` to open a prompt, type a phrase such as `3d`, `tomorrow 9am` or `fri 18:00`, and press Enter to save. An empty prompt clears the date.
 - Due dates on rows. Press `T` to switch between a countdown (`2mo`, `3w`, `3d`, `5h`, `12m`) and a date. Overdue todos show a red `!`.
-- Config: `due_view` (`"countdown"` or `"date"`) and `due_format` (default `"%b %d %H:%M"`). The actions `priority`, `clear_priority`, `due_date` and `due_view` can be rebound under `[keys]`.
+- Config: `due_view` (`"countdown"` or `"date"`) and `due_format` (default `"%b %d %H:%M"`). The actions `priority`, `clear_priority`, `sort`, `due_date` and `due_view` can be rebound under `[keys]`.
 - Command line: `yayata todo priority <id> <0-7|P0-P7|none>`. `todo ls --json` now has `priority` and `due` fields, and `list ls --json` has `sorted_by`.
 
 ### Changed
