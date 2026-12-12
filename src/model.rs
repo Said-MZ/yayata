@@ -28,6 +28,9 @@ pub struct Todo {
     /// 0 (highest) to `MAX_PRIORITY`; None when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
+    /// Optional due date and time, in unix seconds (UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<i64>,
 }
 
 /// Lowest priority level (P7).
@@ -676,6 +679,18 @@ impl Store {
         }
     }
 
+    /// Set or clear the due date; unchanged is not an undo step.
+    pub fn set_due(&mut self, list: usize, i: usize, due: Option<i64>) -> bool {
+        match self.item(list, i) {
+            Some(todo) if todo.due != due => {
+                self.snapshot();
+                self.lists[list].items[i].due = due;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Deletes the todo and its children; returns the todo itself.
     pub fn delete(&mut self, list: usize, i: usize) -> Option<Todo> {
         self.item(list, i)?;
@@ -1092,6 +1107,27 @@ mod tests {
         assert!(!s.edit(0, 0, " "), "blank edit rejected");
         assert_eq!(s.delete(0, 2).unwrap().text, "three");
         assert_eq!(texts(&s), ["uno", "two"]);
+    }
+
+    #[test]
+    fn set_due_is_undoable_and_skipped_in_json_when_none() {
+        let mut s = store();
+        assert!(s.set_due(0, 1, Some(1_800_000_000)));
+        assert!(
+            !s.set_due(0, 1, Some(1_800_000_000)),
+            "unchanged is a no-op"
+        );
+        assert!(!s.set_due(0, 9, None));
+        let json = serde_json::to_string(&s.lists[0].items[1]).unwrap();
+        assert!(json.contains("\"due\":1800000000"));
+        assert!(
+            !serde_json::to_string(&s.lists[0].items[0])
+                .unwrap()
+                .contains("due")
+        );
+        assert!(s.set_due(0, 1, None), "clearing is a change");
+        assert!(s.undo());
+        assert_eq!(s.lists[0].items[1].due, Some(1_800_000_000));
     }
 
     #[test]

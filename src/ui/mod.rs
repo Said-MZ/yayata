@@ -2,6 +2,7 @@
 //! stores them in the app. Drawing only reads the app, apart from that final hand-off.
 mod buttons;
 mod confirm;
+mod due_prompt;
 mod help;
 mod list;
 mod sort;
@@ -123,6 +124,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     tabs::draw(frame, app, tabs_area, &mut out);
     list::draw(frame, app, &view, list_area, &mut out);
     confirm::draw(frame.buffer_mut(), app, &view, tabs_area, &mut out);
+    due_prompt::draw(frame.buffer_mut(), app, &view, &mut out);
     status::draw(frame.buffer_mut(), app, status_area);
     if footer == 1 {
         buttons::draw(frame.buffer_mut(), app, buttons_area, &mut out);

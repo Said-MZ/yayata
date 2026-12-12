@@ -59,5 +59,6 @@ padding = 1           # horizontal padding inside the todo list (0-4)
 # new_list    = ["n"]
 # rename_list = ["r"]
 # delete_list = ["D"]
+# due_date = ["w"]
 # theme       = ["t"]
 # help        = ["?"]

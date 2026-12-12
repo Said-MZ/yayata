@@ -8,6 +8,8 @@ pub enum EditKind {
     Todo(usize),
     NewList,
     RenameList(usize),
+    /// The due-date prompt of a todo.
+    Due(usize),
 }
 
 /// The visible slice of a buffer, scrolled so the cursor stays in view.

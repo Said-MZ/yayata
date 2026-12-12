@@ -1805,3 +1805,32 @@ fn a_busy_command_line_writer_never_makes_the_app_drop_a_toggle() {
         assert!(open.is_empty(), "toggles dropped: {open:?}");
     }
 }
+
+#[test]
+fn due_prompt_previews_saves_clears_and_keeps_bad_input_open() {
+    let mut h = harness(&["a", "b"]);
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Char('w'));
+    h.type_str("tomorrow 9am");
+    assert!(h.screen().contains("Due: tomorrow 9am"));
+    assert!(h.screen().contains('→'), "live preview of the parsed date");
+    h.key(KeyCode::Enter);
+    assert!(h.app.edit.is_none());
+    let due = h.app.store.lists[0].items[1].due.expect("due saved");
+    assert!(h.app.store.lists[0].items[0].due.is_none());
+
+    h.key(KeyCode::Char('w'));
+    h.type_str("nonsense");
+    assert!(h.screen().contains("not understood"));
+    h.key(KeyCode::Enter);
+    assert!(h.app.edit.is_some(), "bad input keeps the prompt open");
+    assert_eq!(h.app.store.lists[0].items[1].due, Some(due));
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.store.lists[0].items[1].due, Some(due), "Esc cancels");
+
+    h.key(KeyCode::Char('w'));
+    h.key(KeyCode::Enter); // empty input clears
+    assert_eq!(h.app.store.lists[0].items[1].due, None);
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.app.store.lists[0].items[1].due, Some(due), "undoable");
+}

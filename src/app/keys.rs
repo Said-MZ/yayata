@@ -166,6 +166,7 @@ impl App {
             Action::NewList => self.start_edit(EditKind::NewList),
             Action::RenameList => self.start_edit(EditKind::RenameList(list)),
             Action::DeleteList => self.ask_delete_list(list),
+            Action::DueDate => self.start_edit(EditKind::Due(sel)),
             Action::Theme => self.cycle_theme(),
             Action::Help => self.show_help = true,
         }
