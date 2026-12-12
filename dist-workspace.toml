@@ -17,3 +17,5 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-
 publish-jobs = ["homebrew"]
 # Which actions to run on pull requests (the plan job only checks the release would build)
 pr-run-mode = "plan"
+# release.yml is hand-edited: the Homebrew commit identity (GITHUB_USER, GITHUB_EMAIL) has no dist option
+allow-dirty = ["ci"]
