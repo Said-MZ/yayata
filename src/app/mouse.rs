@@ -17,6 +17,9 @@ impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         self.next_event();
         let target = self.hits.at(event.column, event.row);
+        if event.kind != MouseEventKind::Moved {
+            self.setting_priority = false; // a click or wheel moves on: `p` no longer waits
+        }
         if matches!(event.kind, MouseEventKind::Down(_)) {
             // a new press starts afresh: a drag left over from a lost release must not survive it
             self.drag = None;

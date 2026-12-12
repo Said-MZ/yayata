@@ -304,8 +304,8 @@ impl App {
             self.saver.hold();
         }
         self.sync_external();
-        if !matches!(event, Event::Key(_)) && !hover {
-            self.setting_priority = false; // a click or paste moves on: `p` no longer waits
+        if matches!(event, Event::Paste(_)) {
+            self.setting_priority = false;
         }
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
