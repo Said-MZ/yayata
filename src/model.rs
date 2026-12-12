@@ -282,6 +282,7 @@ pub fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
     // waiter wakes. So everyone passes a turnstile first and holds it only until it owns the
     // lock; a waiter at the turnstile stops new writers, and the one writer inside finishes.
     // std has no lock timeout, so the blocking calls run on a thread and we wait for `wait`.
+    // shortcut: a timed-out waiter thread stays parked until the lock frees, one per failed hold; cap them if a stuck holder shows up.
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let got = turnstile.lock().and_then(|()| file.lock()).map(|()| file);
@@ -1647,12 +1648,13 @@ mod tests {
             })
         };
         std::thread::sleep(Duration::from_millis(50));
-        for n in 0..20 {
-            let got = lock_for(&p, Duration::from_millis(100));
-            assert!(got.is_ok(), "waiter {n} starved: {:?}", got.err());
-        }
+        let starved = (0..20).find_map(|n| {
+            let got = lock_for(&p, Duration::from_millis(50));
+            got.err().map(|e| format!("waiter {n} starved: {e}"))
+        });
         stop.store(true, Ordering::Relaxed);
         writer.join().unwrap();
         let _ = fs::remove_dir_all(dir);
+        assert_eq!(starved, None);
     }
 }
