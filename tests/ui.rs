@@ -1375,6 +1375,19 @@ fn p_then_a_digit_sets_the_priority_tag_and_capital_p_clears_it() {
     h.key(KeyCode::Char('p'));
     h.key(KeyCode::Backspace);
     assert_eq!(saved(&path).lists[0].items[0].priority, Some(3));
+    h.key(KeyCode::Char('p'));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::CONTROL));
+    assert_eq!(
+        saved(&path).lists[0].items[0].priority,
+        Some(3),
+        "ctrl+3 cancels"
+    );
+    h.key(KeyCode::Char('p'));
+    h.click(Target::Text(1)); // a click disarms it
+    h.key(KeyCode::Char('4'));
+    assert_eq!(saved(&path).lists[0].items[1].priority, None);
+    h.key(KeyCode::Char('k'));
     h.key(KeyCode::Char('j')); // the cancelled key must not leave p armed
     assert_eq!(h.app.sel, 1);
     h.key(KeyCode::Char('k'));

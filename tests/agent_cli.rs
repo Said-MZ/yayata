@@ -135,6 +135,7 @@ fn priority_is_set_shown_and_cleared() {
     assert!(s.json("todo ls")["todos"][0]["priority"].is_null());
     assert!(s.run("todo priority 1 9").is_err());
     assert!(s.run("todo priority 1 PP3").is_err());
+    assert!(s.run("todo priority 1 +3").is_err());
 }
 
 #[test]

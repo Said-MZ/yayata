@@ -46,8 +46,12 @@ impl App {
     fn priority_key(&mut self, key: KeyEvent) {
         self.setting_priority = false;
         self.msg = None;
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let level = match key.code {
-            KeyCode::Char(c) => c.to_digit(10).and_then(|d| u8::try_from(d).ok()),
+            KeyCode::Char('c') if !plain => return self.quit_now(),
+            KeyCode::Char(c) if plain => c.to_digit(10).and_then(|d| u8::try_from(d).ok()),
             _ => None,
         };
         if let Some(level) = level.filter(|&l| l <= MAX_PRIORITY) {
