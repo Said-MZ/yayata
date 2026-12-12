@@ -13,10 +13,15 @@ pub struct Icons {
     pub sep_right: String,
     pub expanded: String,
     pub collapsed: String,
+    pub priority: String,
+    pub due: String,
+    pub sort: String,
+    pub lock: String,
+    pub more: String,
 }
 
 impl Icons {
-    fn from_set(set: [&str; 11]) -> Icons {
+    fn from_set(set: [&str; 16]) -> Icons {
         let [
             checked,
             unchecked,
@@ -29,6 +34,11 @@ impl Icons {
             sep_right,
             expanded,
             collapsed,
+            priority,
+            due,
+            sort,
+            lock,
+            more,
         ] = set.map(String::from);
         Icons {
             checked,
@@ -42,6 +52,11 @@ impl Icons {
             sep_right,
             expanded,
             collapsed,
+            priority,
+            due,
+            sort,
+            lock,
+            more,
         }
     }
 
@@ -49,18 +64,23 @@ impl Icons {
     pub fn nerd() -> Icons {
         Icons::from_set([
             "\u{f046}", "\u{f096}", "\u{f067}", "\u{f00d}", "\u{f040}", "\u{f142}", "\u{f0ca}",
-            "\u{e0b0}", "\u{e0b2}", "\u{f078}", "\u{f054}",
+            "\u{e0b0}", "\u{e0b2}", "\u{f078}", "\u{f054}", "\u{f024}", "\u{f017}", "\u{f160}",
+            "\u{f023}", "\u{f141}",
         ])
     }
 
     #[must_use]
     pub fn unicode() -> Icons {
-        Icons::from_set(["☑", "☐", "+", "×", "✎", "⋮⋮", "≡", "▌", "▐", "▾", "▸"])
+        Icons::from_set([
+            "☑", "☐", "+", "×", "✎", "⋮⋮", "≡", "▌", "▐", "▾", "▸", "⚑", "◷", "⇅", "⚿", "⋯",
+        ])
     }
 
     #[must_use]
     pub fn ascii() -> Icons {
-        Icons::from_set(["[x]", "[ ]", "+", "x", "e", "::", "#", "|", "|", "v", ">"])
+        Icons::from_set([
+            "[x]", "[ ]", "+", "x", "e", "::", "#", "|", "|", "v", ">", "!", "@", "~", "#", "...",
+        ])
     }
 
     /// Known presets: `nerd`, `unicode`, `ascii`.
@@ -88,6 +108,11 @@ impl Icons {
             "sep_right" => &mut self.sep_right,
             "expanded" => &mut self.expanded,
             "collapsed" => &mut self.collapsed,
+            "priority" => &mut self.priority,
+            "due" => &mut self.due,
+            "sort" => &mut self.sort,
+            "lock" => &mut self.lock,
+            "more" => &mut self.more,
             _ => return false,
         };
         *slot = value.to_string();
@@ -119,6 +144,16 @@ mod tests {
     }
 
     #[test]
+    fn every_preset_fills_every_icon() {
+        for name in ["nerd", "unicode", "ascii"] {
+            let i = Icons::preset(name).unwrap();
+            for icon in [&i.priority, &i.due, &i.sort, &i.lock, &i.more] {
+                assert!(!icon.is_empty(), "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn set_overrides_each_named_icon_and_rejects_unknown() {
         let mut icons = Icons::ascii();
         for name in [
@@ -133,6 +168,11 @@ mod tests {
             "sep_right",
             "expanded",
             "collapsed",
+            "priority",
+            "due",
+            "sort",
+            "lock",
+            "more",
         ] {
             assert!(icons.set(name, "Z"), "{name}");
         }
