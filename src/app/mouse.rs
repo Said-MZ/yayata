@@ -129,12 +129,12 @@ impl App {
         if self.sort_menu.take().is_some() {
             return; // any click closes the sort menu
         }
-        if let Some(Target::PrioPick(_)) = target
+        if self.prio_pick.is_some()
             && self
                 .prio_opened
                 .is_some_and(|(at, col)| col == column && at.elapsed() < DOUBLE_CLICK)
         {
-            return; // the second click of a double-click on the flag, not a choice
+            return; // the second click of a double-click on the flag, not a choice or a close
         }
         if let Some(i) = self.prio_pick.take() {
             // the picker is modal: a chip sets the priority, any other click closes it
