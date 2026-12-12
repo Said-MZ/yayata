@@ -467,11 +467,12 @@ fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<Reply> {
         }
         TodoCmd::Done { ids } | TodoCmd::Undone { ids } => {
             let done = matches!(cmd, TodoCmd::Done { .. });
-            let found: Vec<_> = ids
-                .iter()
-                .map(|&id| find_todo(store, id))
-                .collect::<Result<_>>()?;
-            for (l, i) in found {
+            for &id in ids {
+                find_todo(store, id)?; // every id must exist before anything changes
+            }
+            for &id in ids {
+                // look up again each time: a kept-sorted list reorders after every change
+                let (l, i) = find_todo(store, id)?;
                 store.set_done(l, i, done);
             }
             let views = ids.iter().map(|&id| view_of(store, id));

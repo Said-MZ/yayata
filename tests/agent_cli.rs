@@ -138,6 +138,12 @@ fn priority_is_set_shown_and_cleared() {
     assert!(s.run("todo priority 1 +3").is_err());
 }
 
+fn store_sort(s: &Sandbox, key: yayata::model::SortKey) {
+    let mut store = yayata::model::Store::load(&s.data()).unwrap();
+    store.sort_list(0, key, true);
+    store.save(&s.data()).unwrap();
+}
+
 #[test]
 fn a_kept_sorted_list_refuses_manual_moves_and_sorts_new_todos() {
     use yayata::model::{SortKey, Store};
@@ -149,6 +155,17 @@ fn a_kept_sorted_list_refuses_manual_moves_and_sorts_new_todos() {
     store.sort_list(0, SortKey::Name, true);
     store.save(&s.data()).unwrap();
     s.ok("todo add c");
+    store_sort(&s, SortKey::Status);
+    s.ok("todo done 3 1 2"); // ids a=3 b=1 d=2: each reorders the list, none may be skipped
+    assert!(
+        s.json("todo ls")["todos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["done"] == (t["text"] != "c"))
+    );
+    s.ok("todo undone 3 1 2");
+    store_sort(&s, SortKey::Name);
     s.ok("todo add kid --under 1"); // under "b" (id 1)
     assert_eq!(s.shape(), ["a:0", "b:0", "kid:1", "c:0", "d:0"]);
     assert_eq!(s.json("list ls")["lists"][0]["sorted_by"], "Name");

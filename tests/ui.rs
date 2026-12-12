@@ -1482,6 +1482,33 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
 }
 
 #[test]
+fn undo_follows_the_todo_and_the_sort_menu_ignores_the_wheel() {
+    let mut h = harness(&["b", "a", "c"]);
+    pick_sort(&mut h, 3); // Keep sorted by Priority (all tied: order stays)
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('0')); // b gets P0 and stays first
+    h.key(KeyCode::Char('j'));
+    h.key(KeyCode::Char('j')); // on c
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('0')); // c jumps to second place
+    assert_eq!(
+        (h.texts(), h.app.sel),
+        (["b", "c", "a"].map(String::from).to_vec(), 1)
+    );
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.texts(), ["b", "a", "c"]);
+    assert_eq!(h.app.sel, 2, "undo keeps the selection on c");
+    h.key(KeyCode::Char('s'));
+    let p = h.at(Target::Tab(1));
+    h.mouse(MouseEventKind::ScrollDown, p);
+    assert_eq!(
+        h.app.list, 0,
+        "the wheel does not switch list behind the menu"
+    );
+    h.key(KeyCode::Esc);
+}
+
+#[test]
 fn a_locked_list_refuses_dragging() {
     let mut h = harness(&["b", "a"]);
     pick_sort(&mut h, 4); // Keep sorted by Name

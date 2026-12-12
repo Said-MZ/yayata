@@ -372,8 +372,10 @@ impl App {
         let result = change(&mut self.store);
         if let Some((l, i)) = id.and_then(|id| self.store.locate(id))
             && l == self.list
+            && i != self.sel
         {
             self.sel = i;
+            self.view.show_row(i); // the todo may have moved off screen
         }
         result
     }
@@ -447,6 +449,7 @@ impl App {
             Err(e) => return self.flash(format!("cannot reload: {e}")),
         };
         let anchor = self.anchor();
+        self.sort_menu = None; // its rows and list may not exist any more
         let dropped = self.saver.is_dirty(&self.store);
         self.store = store;
         self.saver.saved_rev = self.store.rev();
@@ -779,7 +782,7 @@ impl App {
 
     fn undo(&mut self) {
         let lists_before = self.store.lists.len();
-        let done = self.store.undo();
+        let done = self.tracked(Store::undo);
         self.report_history(done, "undo");
         // undoing a list delete brings that list (and the user's view of it) back
         if done
@@ -792,7 +795,7 @@ impl App {
     }
 
     fn redo(&mut self) {
-        let done = self.store.redo();
+        let done = self.tracked(Store::redo);
         self.report_history(done, "redo");
         self.clamp();
     }

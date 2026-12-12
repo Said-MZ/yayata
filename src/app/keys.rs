@@ -84,6 +84,10 @@ impl App {
     fn apply_sort(&mut self, row: SortRow) {
         let list = self.list;
         let (changed, said) = match row {
+            SortRow::Once(k) if self.store.locked(list).is_some() => (
+                self.tracked(|s| s.sort_list(list, k, false)),
+                format!("sorted by {} and unlocked", k.label()),
+            ),
             SortRow::Once(k) => (
                 self.tracked(|s| s.sort_list(list, k, false)),
                 format!("sorted by {}", k.label()),

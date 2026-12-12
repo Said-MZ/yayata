@@ -46,6 +46,9 @@ impl App {
 
     /// Wheel over the tabs switches list; anywhere else it scrolls the todos.
     fn scroll(&mut self, wheel: Wheel, target: Option<Target>) {
+        if self.sort_menu.is_some() {
+            return; // the menu is modal
+        }
         if matches!(target, Some(Target::Tab(_) | Target::NewTab)) {
             // finish any inline edit before the list changes under it
             self.commit_edit();
@@ -65,6 +68,9 @@ impl App {
     }
 
     fn right_click(&mut self, target: Option<Target>) {
+        if self.sort_menu.take().is_some() {
+            return;
+        }
         if self.show_help {
             self.show_help = false;
         } else if self.confirm.is_some() {
