@@ -5,6 +5,11 @@
 # in ~/.config/yayata/themes/ (same keys as [colors] below, see the themes/ folder)
 theme = "tokyonight"
 
+# How due dates show on a row: "countdown" (3d, 5h, 12m) or "date" (formatted by due_format).
+# The due_view key toggles it for the session. due_format is a strftime string.
+due_view = "countdown"
+due_format = "%b %d %H:%M"
+
 # Override single colors of the chosen theme (#rrggbb, needs a truecolor terminal).
 [colors]
 # bg = "#1a1b26"      # background
@@ -59,6 +64,7 @@ padding = 1           # horizontal padding inside the todo list (0-4)
 # new_list    = ["n"]
 # rename_list = ["r"]
 # delete_list = ["D"]
-# due_date = ["w"]
+# due_date = ["w"]   # set or clear the due date of the selected todo
+# due_view = ["T"]   # toggle countdown / date
 # theme       = ["t"]
 # help        = ["?"]

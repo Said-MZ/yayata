@@ -1,6 +1,11 @@
 //! The todo rows, the "add" row and the scrollbar.
 use super::{Out, block, fit, width};
-use crate::app::{App, EditKind, INDENT, Target, Viewport};
+use crate::{
+    app::{App, EditKind, INDENT, Target, Viewport},
+    config::DueView,
+    due,
+    model::Todo,
+};
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -71,6 +76,35 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
     }
 }
 
+/// Columns the todo text keeps before a due date is dropped from its row.
+const DUE_MIN_TEXT: usize = 8;
+
+/// A due date as drawn on a row.
+struct DueLabel {
+    text: String,
+    overdue: bool,
+    /// Columns, including the "! " mark of an overdue todo.
+    width: u16,
+}
+
+fn due_label(app: &App, todo: &Todo) -> Option<DueLabel> {
+    let due = todo.due?;
+    let (text, overdue) = match app.cfg.due_view {
+        DueView::Countdown => due::countdown(due, chrono::Utc::now().timestamp()),
+        DueView::Date => (
+            due::absolute(due, &app.cfg.due_format),
+            due < chrono::Utc::now().timestamp(),
+        ),
+    };
+    let overdue = overdue && !todo.done;
+    let width = width(&text) + if overdue { 2 } else { 0 };
+    Some(DueLabel {
+        text,
+        overdue,
+        width,
+    })
+}
+
 /// Widest icon slot; longer config overrides are clipped so layout math cannot underflow.
 const MAX_SLOT: u16 = 8;
 
@@ -84,6 +118,7 @@ const FOLD_W: u16 = 2;
 
 /// Column layout of one row: marker, handle, indent, fold chevron, checkbox, text, edit icon,
 /// delete icon.
+#[derive(Clone, Copy)]
 struct Geometry {
     rows: Rect,
     handle_w: u16,
@@ -178,6 +213,32 @@ impl Painter<'_> {
         }
     }
 
+    /// Draw the due date right-aligned before the icons, dim, with a red "!" when overdue.
+    /// Returns where the todo text must end. The date is dropped when the text would be left
+    /// with less than `DUE_MIN_TEXT` columns.
+    fn paint_due(&mut self, todo: &Todo, y: u16, bg: Color, text_x: u16) -> u16 {
+        let theme = self.app.cfg.theme;
+        let depth = todo.depth;
+        let full_end = self.geom.text_end(depth);
+        let Some(due) = due_label(self.app, todo) else {
+            return full_end;
+        };
+        if usize::from(full_end.saturating_sub(text_x)) < usize::from(due.width) + 1 + DUE_MIN_TEXT
+        {
+            return full_end;
+        }
+        let x = full_end - due.width;
+        let mut at = x;
+        if due.overdue {
+            self.buf
+                .set_string(x, y, "!", Style::new().bg(bg).fg(theme.danger));
+            at += 2;
+        }
+        self.buf
+            .set_string(at, y, &due.text, Style::new().bg(bg).fg(theme.dim));
+        x - 1
+    }
+
     /// Icon color: `base`, or `hot` (bold) while the pointer is on `target`.
     fn icon_style(&self, bg: Color, target: Target, base: Color, hot: Color) -> Style {
         if self.app.hover == Some(target) {
@@ -188,7 +249,7 @@ impl Painter<'_> {
     }
 
     fn todo_row(&mut self, idx: usize, y: u16, bg: Color, selected: bool) {
-        let (app, geom) = (self.app, &self.geom);
+        let (app, geom) = (self.app, self.geom);
         let (theme, icons) = (app.cfg.theme, &app.cfg.icons);
         let list = &app.store.lists[app.list];
         let todo = &list.items[idx];
@@ -219,9 +280,11 @@ impl Painter<'_> {
         self.buf
             .set_string(geom.check_x(depth), y, format!(" {check} "), check_style);
 
-        let (text_x, text_end) = (geom.text_x(depth), geom.text_end(depth));
+        let text_x = geom.text_x(depth);
+        let text_end = self.paint_due(todo, y, bg, text_x);
+        let text_width = usize::from(text_end.saturating_sub(text_x)).max(1);
         if let Some(edit) = app.edit.as_ref().filter(|e| e.kind == EditKind::Todo(idx)) {
-            let window = edit.window(geom.text_width(depth).max(1));
+            let window = edit.window(text_width);
             let box_rect = Rect::new(text_x, y, text_end.saturating_sub(text_x), 1);
             self.buf.set_style(box_rect, Style::new().bg(theme.hover));
             self.buf.set_string(
@@ -243,10 +306,8 @@ impl Painter<'_> {
             } else {
                 String::new()
             };
-            let tag = priority_tag(todo.priority, geom.text_width(depth), hidden.len());
-            let room = geom
-                .text_width(depth)
-                .saturating_sub(hidden.len() + tag.len());
+            let tag = priority_tag(todo.priority, text_width, hidden.len());
+            let room = text_width.saturating_sub(hidden.len() + tag.len());
             let text = fit(&todo.text, room);
             self.buf.set_string(text_x, y, &text, style);
             self.buf.set_string(
@@ -283,7 +344,7 @@ impl Painter<'_> {
         self.out
             .hit(at(geom.check_x(depth), geom.check_w), Target::Check(idx));
         self.out.hit(
-            at(text_x, text_end.saturating_sub(text_x) + 1),
+            at(text_x, geom.text_end(depth).saturating_sub(text_x) + 1), // the due date is part of the text
             Target::Text(idx),
         );
         self.out

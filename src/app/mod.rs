@@ -8,7 +8,7 @@ pub use edit::{Edit, EditKind, Window};
 pub use hit::{Button, HitMap, Target};
 
 use crate::{
-    config::{Config, THEMES},
+    config::{Config, DueView, THEMES},
     model::{self, SortKey, Stamp, Store, StoreError},
 };
 use ratatui::{
@@ -831,6 +831,18 @@ impl App {
             what.to_string()
         } else {
             format!("nothing to {what}")
+        });
+    }
+
+    /// Switch between countdown and date for this session; the config file is not touched.
+    fn toggle_due_view(&mut self) {
+        self.cfg.due_view = match self.cfg.due_view {
+            DueView::Countdown => DueView::Date,
+            DueView::Date => DueView::Countdown,
+        };
+        self.flash(match self.cfg.due_view {
+            DueView::Countdown => "due dates: countdown",
+            DueView::Date => "due dates: date",
         });
     }
 

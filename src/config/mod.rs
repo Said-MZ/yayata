@@ -39,6 +39,18 @@ impl Default for Layout {
     }
 }
 
+/// How a due date is shown on its row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DueView {
+    /// Time left as one unit: "3d".
+    #[default]
+    Countdown,
+    /// The date, formatted by `due_format`.
+    Date,
+}
+
+const DEFAULT_DUE_FORMAT: &str = "%b %d %H:%M";
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub theme_name: String,
@@ -46,6 +58,9 @@ pub struct Config {
     pub icons: Icons,
     pub layout: Layout,
     pub keys: KeyMap,
+    pub due_view: DueView,
+    /// strftime string for [`DueView::Date`].
+    pub due_format: String,
     /// Non-fatal problems found while reading the config (shown in the status line).
     pub warnings: Vec<String>,
 }
@@ -54,6 +69,8 @@ pub struct Config {
 #[serde(default)]
 struct Raw {
     theme: Option<String>,
+    due_view: Option<String>,
+    due_format: Option<String>,
     colors: HashMap<String, String>,
     icons: HashMap<String, String>,
     layout: RawLayout,
@@ -108,7 +125,27 @@ impl Config {
         let mut warnings = vec![];
         let (theme_name, theme) = pick_theme(raw, themes_dir, &mut warnings);
         let layout = build_layout(&raw.layout, &mut warnings);
+        let due_view = match raw.due_view.as_deref() {
+            None | Some("countdown") => DueView::Countdown,
+            Some("date") => DueView::Date,
+            Some(other) => {
+                warnings.push(format!("due_view '{other}' unknown, using countdown"));
+                DueView::Countdown
+            }
+        };
+        let due_format = match raw.due_format.as_deref() {
+            Some(f) if crate::due::valid_format(f) => f.to_string(),
+            Some(f) => {
+                warnings.push(format!(
+                    "due_format '{f}' is not a strftime string, using default"
+                ));
+                DEFAULT_DUE_FORMAT.to_string()
+            }
+            None => DEFAULT_DUE_FORMAT.to_string(),
+        };
         Config {
+            due_view,
+            due_format,
             theme_name,
             theme,
             icons: build_icons(&raw.icons, &mut warnings),
@@ -312,6 +349,23 @@ mod tests {
             c.warnings
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn due_view_and_format_read_with_warnings_on_bad_values() {
+        let c = Config::from_toml("due_view='date'\ndue_format='%d/%m'").unwrap();
+        assert_eq!(
+            (c.due_view, c.due_format.as_str()),
+            (DueView::Date, "%d/%m")
+        );
+        let c = Config::default();
+        assert_eq!(
+            (c.due_view, c.due_format.as_str()),
+            (DueView::Countdown, "%b %d %H:%M")
+        );
+        let c = Config::from_toml("due_view='soon'\ndue_format='%Q'").unwrap();
+        assert_eq!(c.warnings.len(), 2);
+        assert_eq!(c.due_view, DueView::Countdown);
     }
 
     #[test]

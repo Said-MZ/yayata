@@ -1442,7 +1442,7 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
     h.key(KeyCode::Char('K'));
     assert_eq!(h.texts(), ["fig", "apple", "pear"]);
 
-    pick_sort(&mut h, 4); // Keep sorted by Name
+    pick_sort(&mut h, 5); // Keep sorted by Name
     assert!(h.screen().contains("locked: Name"), "{}", h.screen());
     assert_eq!(
         saved(&path).lists[0].sort,
@@ -1468,7 +1468,7 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
     assert_eq!(h.app.sel, 3);
 
     h.key(KeyCode::Char('s'));
-    for _ in 0..6 {
+    for _ in 0..8 {
         h.key(KeyCode::Char('j'));
     }
     h.key(KeyCode::Enter); // Unlock
@@ -1484,7 +1484,7 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
 #[test]
 fn undo_follows_the_todo_and_the_sort_menu_ignores_the_wheel() {
     let mut h = harness(&["b", "a", "c"]);
-    pick_sort(&mut h, 3); // Keep sorted by Priority (all tied: order stays)
+    pick_sort(&mut h, 4); // Keep sorted by Priority (all tied: order stays)
     h.key(KeyCode::Char('p'));
     h.key(KeyCode::Char('0')); // b gets P0 and stays first
     h.key(KeyCode::Char('j'));
@@ -1511,7 +1511,7 @@ fn undo_follows_the_todo_and_the_sort_menu_ignores_the_wheel() {
 #[test]
 fn a_locked_list_refuses_dragging() {
     let mut h = harness(&["b", "a"]);
-    pick_sort(&mut h, 4); // Keep sorted by Name
+    pick_sort(&mut h, 5); // Keep sorted by Name
     let from = h.at(Target::Handle(0));
     let to = (from.0, from.1 + 1);
     h.mouse(MouseEventKind::Down(MouseButton::Left), from);
@@ -1854,4 +1854,58 @@ fn due_prompt_opens_on_its_own_row_when_scrolled_and_survives_a_bad_click_and_ti
     small.key(KeyCode::Char('w'));
     small.type_str("tomorrow 9am");
     assert!(small.screen().contains("Due:"));
+}
+
+#[test]
+fn due_dates_show_dim_on_the_row_toggle_view_and_mark_overdue() {
+    let now = chrono::Utc::now().timestamp();
+    let mut h = harness(&["soon", "late", "late but done", "none"]);
+    {
+        let items = &mut h.app.store.lists[0].items;
+        items[0].due = Some(now + 3 * 86_400 + 600);
+        items[1].due = Some(now - 2 * 86_400);
+        items[2].due = Some(now - 2 * 86_400);
+        items[2].done = true;
+    }
+    h.draw();
+    let screen = h.screen();
+    let line = |name: &str| {
+        screen
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap()
+            .to_string()
+    };
+    assert!(line("soon").contains("3d") && !line("soon").contains('!'));
+    assert!(line("late ").contains("! 2d"), "overdue gets a red mark");
+    assert!(
+        !line("late but").contains('!'),
+        "done todos are never overdue"
+    );
+
+    h.key(KeyCode::Char('T'));
+    assert!(h.screen().contains("due dates: date"));
+    let year = chrono::Local::now().format("%b").to_string();
+    assert!(h.screen().contains(&year), "absolute view shows the month");
+    h.key(KeyCode::Char('T'));
+    assert!(h.screen().contains("3d"));
+
+    let x = screen
+        .lines()
+        .find(|l| l.contains("soon"))
+        .unwrap()
+        .find("3d")
+        .unwrap();
+    let y = screen.lines().position(|l| l.contains("soon")).unwrap();
+    let (x, y) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (x, y));
+    h.mouse(MouseEventKind::Up(MouseButton::Left), (x, y));
+    assert_eq!(
+        h.app.sel, 0,
+        "clicking the date acts like clicking the text"
+    );
+
+    h.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
+    h.draw(); // too narrow for text and date: the date is dropped, nothing panics
+    assert!(!h.screen().contains("3d"), "the date yields to the text");
 }
