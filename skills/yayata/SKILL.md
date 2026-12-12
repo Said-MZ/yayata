@@ -36,11 +36,11 @@ yayata todo indent 3                    # nest under the todo above
 yayata todo outdent 3                   # out of its parent
 ```
 
-`--before`, `--after` and `--under` work inside one list. `--list` moves the todo to the end of another list, at top level.
+A list the user keeps sorted (`list ls` shows `sorted_by`) refuses `move`, `indent` and `outdent`; new and edited todos land in their sorted place, so use ids, not positions. `--before`, `--after` and `--under` work inside one list. `--list` moves the todo to the end of another list, at top level.
 
 ## JSON shapes
 
-- `list ls`, `list add|rename|rm|move`: `{"lists": [{"position", "name", "open", "done", "total"}]}`
+- `list ls`, `list add|rename|rm|move`: `{"lists": [{"position", "name", "open", "done", "total", "sorted_by"}]}`
 - `todo ls`, `todo done|undone`: `{"todos": [{"id", "text", "done", "list", "depth", "parent", "collapsed", "priority"}]}`; `parent` is the parent's id or `null`, `priority` is 0 to 7 or `null`
 - `todo add|edit|priority|move|indent|outdent`: `{"todo": {...}}`
 - `todo rm`: `{"deleted": [ids]}`

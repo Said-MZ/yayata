@@ -31,9 +31,16 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
         Style::new().fg(theme.fg).add_modifier(Modifier::BOLD),
     );
     let progress = Span::styled(format!(" {done}/{total} done "), Style::new().fg(theme.dim));
+    // a kept-sorted list says so, since manual reordering is refused there
+    let lock = app.store.locked(app.list).map(|key| {
+        Span::styled(
+            format!(" locked: {} ", key.label()),
+            Style::new().fg(theme.accent2),
+        )
+    });
     let outer = block(app, app.edit.is_some())
         .title(Line::from(title))
-        .title(Line::from(progress).right_aligned());
+        .title(Line::from(lock.into_iter().chain([progress]).collect::<Vec<_>>()).right_aligned());
     frame.render_widget(outer, area);
 
     let rows = view.rows;

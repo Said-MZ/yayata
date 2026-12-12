@@ -139,6 +139,29 @@ fn priority_is_set_shown_and_cleared() {
 }
 
 #[test]
+fn a_kept_sorted_list_refuses_manual_moves_and_sorts_new_todos() {
+    use yayata::model::{SortKey, Store};
+    let s = Sandbox::new("locked");
+    for t in ["b", "d", "a"] {
+        s.ok(&format!("todo add {t}"));
+    }
+    let mut store = Store::load(&s.data()).unwrap();
+    store.sort_list(0, SortKey::Name, true);
+    store.save(&s.data()).unwrap();
+    s.ok("todo add c");
+    s.ok("todo add kid --under 1"); // under "b" (id 1)
+    assert_eq!(s.shape(), ["a:0", "b:0", "kid:1", "c:0", "d:0"]);
+    assert_eq!(s.json("list ls")["lists"][0]["sorted_by"], "Name");
+    for cmd in ["todo move 1 --after 4", "todo indent 3", "todo outdent 5"] {
+        assert!(
+            s.run(cmd).unwrap_err().contains("kept sorted by Name"),
+            "{cmd}"
+        );
+    }
+    assert_eq!(s.shape(), ["a:0", "b:0", "kid:1", "c:0", "d:0"]);
+}
+
+#[test]
 fn nesting_moves_and_indent_work_on_ids_and_keep_children_together() {
     let s = Sandbox::new("nest");
     for t in ["plan", "a", "b", "c"] {

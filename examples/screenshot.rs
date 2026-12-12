@@ -26,6 +26,7 @@ fn sample_store() -> Store {
     let list = |name: &str, items| List {
         name: name.into(),
         items,
+        ..List::default()
     };
     Store::new(vec![
         list(

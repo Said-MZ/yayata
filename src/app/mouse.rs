@@ -117,6 +117,9 @@ impl App {
             self.show_help = false;
             return;
         }
+        if self.sort_menu.take().is_some() {
+            return; // any click closes the sort menu
+        }
         if self.confirm.is_some() {
             // the prompt is modal: only its Delete button deletes, any other click cancels
             self.answer(target == Some(Target::ConfirmDelete));
@@ -140,7 +143,8 @@ impl App {
             Target::NewTab => self.start_edit(EditKind::NewList),
             Target::Check(i) => {
                 self.sel = i;
-                self.store.toggle(self.list, i);
+                let list = self.list;
+                self.tracked(|s| s.toggle(list, i));
             }
             Target::Text(i) if double => {
                 self.sel = i;
@@ -218,6 +222,9 @@ impl App {
     /// Live move: the todo follows the pointer row, and its depth follows the pointer's
     /// sideways travel since the drag began (clamped to what its neighbours allow).
     pub(super) fn drag_to(&mut self, col: u16, y: u16) {
+        if self.drag.is_some() && self.refuse_if_locked() {
+            return;
+        }
         let Some(drag) = self.drag.as_mut() else {
             return;
         };

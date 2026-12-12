@@ -2,7 +2,7 @@
 //! `yayata skill install`. Every change runs under the data file's lock and re-reads the
 //! file first, so it is safe while the app is open (the app reloads when the file changes).
 //! Todos are addressed by their stable id, never by position.
-use crate::model::{List, MAX_PRIORITY, Store, Undo};
+use crate::model::{List, MAX_PRIORITY, SortKey, Store, Undo};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::Serialize;
@@ -201,6 +201,8 @@ struct ListView {
     open: usize,
     done: usize,
     total: usize,
+    /// The key the list is kept sorted by, or null.
+    sorted_by: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -344,6 +346,7 @@ fn list(cmd: &ListCmd, env: &Env, out: &mut impl Write) -> Result<()> {
                     open: total - done,
                     done,
                     total,
+                    sorted_by: l.sort.map(SortKey::label),
                 }
             })
             .collect(),
@@ -525,12 +528,15 @@ fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<Reply> {
                     (None, None, Some(t)) => Place::Under(*t),
                     (None, None, None) => bail!("say where: --before, --after, --under or --list"),
                 };
+                let (l, _) = find_todo(store, *id)?;
+                unlocked(store, l)?;
                 place(store, *id, target)?;
             }
             one(store, *id)
         }
         TodoCmd::Indent { id } => {
             let (l, i) = find_todo(store, *id)?;
+            unlocked(store, l)?;
             if !store.indent(l, i) {
                 bail!("nothing above to nest under");
             }
@@ -538,6 +544,7 @@ fn change_todos(cmd: &TodoCmd, store: &mut Store) -> Result<Reply> {
         }
         TodoCmd::Outdent { id } => {
             let (l, i) = find_todo(store, *id)?;
+            unlocked(store, l)?;
             store.outdent(l, i).context("already at top level")?;
             one(store, *id)
         }
@@ -549,6 +556,18 @@ enum Place {
     Before(u64),
     After(u64),
     Under(u64),
+}
+
+/// Manual order is refused on a list the app keeps sorted.
+fn unlocked(store: &Store, list: usize) -> Result<()> {
+    match store.locked(list) {
+        Some(key) => bail!(
+            "list \"{}\" is kept sorted by {}; unlock it in the app (s) to reorder",
+            store.lists[list].name,
+            key.label()
+        ),
+        None => Ok(()),
+    }
 }
 
 /// Move todo `id` (with its children) next to or into another todo of the same list.
@@ -573,7 +592,8 @@ fn place(store: &mut Store, id: u64, place: Place) -> Result<()> {
         Place::Under(_) => (todos.subtree_end(target), depth + 1),
     };
     let gap = if at > from { at - (end - from) } else { at };
-    store.move_subtree(list, from, gap, depth, Undo::New); // None: it is already there
+    store.move_subtree_free(list, from, gap, depth, Undo::New); // None: it is already there
+    store.resort(list); // `add --under` on a kept-sorted list
     Ok(())
 }
 
