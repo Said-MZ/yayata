@@ -2181,6 +2181,8 @@ fn a_blank_due_prompt_never_clears_the_date_on_quit_wheel_or_right_click() {
             .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(h.app.quit, "{how}");
         h.app.quit = false;
-        assert_eq!(due_of(&h, 0), Some(due), "{how}");
+        assert_eq!(h.app.store.lists[0].items[0].due, Some(due), "{how}");
+        h.app.list = 0; // the tab wheel switched lists
+        h.draw();
     }
 }
