@@ -5,8 +5,9 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
 };
 use yayata::{
-    app::{App, Button, Pending, Target},
+    app::{App, Button, EditKind, Pending, Target},
     config::Config,
+    due::Preset,
     model::{List, Store, Todo},
     ui,
 };
@@ -2036,4 +2037,152 @@ fn a_picker_for_a_row_off_screen_is_not_drawn() {
     h.app.view.offset = 20; // as if the row had scrolled away
     h.draw();
     assert!(!h.screen().contains("Priority:"), "{}", h.screen());
+}
+
+fn due_of(h: &H, i: usize) -> Option<i64> {
+    h.app.store.lists[h.app.list].items[i].due
+}
+
+fn at_local(due: i64) -> chrono::DateTime<chrono::Local> {
+    yayata::due::local(due).unwrap()
+}
+
+#[test]
+fn the_clock_opens_the_due_prompt_and_a_preset_sets_it_in_one_undo_step() {
+    use chrono::Timelike;
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::DueBtn(1));
+    assert!(matches!(
+        h.app.edit.as_ref().map(|e| e.kind),
+        Some(EditKind::Due(1))
+    ));
+    for label in ["Today", "Tomorrow", "Next week", "Clear"] {
+        assert!(h.screen().contains(label), "{label}\n{}", h.screen());
+    }
+    h.click(Target::DuePreset(Preset::Tomorrow));
+    assert!(h.app.edit.is_none());
+    let due = at_local(due_of(&h, 1).unwrap());
+    assert_eq!((due.hour(), due.minute()), (9, 0));
+    let tomorrow = chrono::Local::now().date_naive() + chrono::Days::new(1);
+    assert_eq!(due.date_naive(), tomorrow);
+    assert_eq!(due_of(&h, 0), None);
+    h.key(KeyCode::Char('u'));
+    assert_eq!(due_of(&h, 1), None, "one undo step");
+}
+
+#[test]
+fn presets_today_and_next_week_and_clear_work() {
+    use chrono::{Datelike, Timelike, Weekday};
+    let mut h = harness(&["a"]);
+    h.click(Target::DueBtn(0));
+    h.click(Target::DuePreset(Preset::Today));
+    assert_eq!(at_local(due_of(&h, 0).unwrap()).hour(), 18);
+    h.click(Target::DueBtn(0)); // now the label itself is the button
+    h.click(Target::DuePreset(Preset::NextWeek));
+    let due = at_local(due_of(&h, 0).unwrap());
+    assert_eq!((due.weekday(), due.hour()), (Weekday::Mon, 9));
+    h.click(Target::DueBtn(0));
+    h.click(Target::DuePreset(Preset::Clear));
+    assert_eq!(due_of(&h, 0), None);
+    assert!(h.app.msg.as_ref().unwrap().text.contains("cleared"));
+}
+
+#[test]
+fn an_untouched_due_prompt_closes_on_a_click_elsewhere_and_keeps_the_date() {
+    let mut h = harness(&["a", "b"]);
+    h.app
+        .store
+        .set_due(0, 0, Some(chrono::Utc::now().timestamp() + 3 * 86_400));
+    let before = due_of(&h, 0);
+    h.draw();
+    h.click(Target::DueBtn(0));
+    h.click(Target::Btn(Button::Theme)); // blur: blank must not clear the date
+    assert!(h.app.edit.is_none());
+    assert_eq!(due_of(&h, 0), before);
+    // Enter on blank still clears, as `w` always did
+    h.click(Target::DueBtn(0));
+    h.key(KeyCode::Enter);
+    assert_eq!(due_of(&h, 0), None);
+}
+
+#[test]
+fn clicking_inside_the_due_prompt_keeps_it_open_and_typing_commits_on_blur() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::DueBtn(0));
+    h.type_str("3d");
+    h.click(Target::DuePrompt);
+    assert!(h.app.edit.is_some(), "a click in the prompt is not a blur");
+    h.click(Target::Btn(Button::Theme));
+    assert!(due_of(&h, 0).is_some(), "typed text commits on blur");
+}
+
+#[test]
+fn the_due_button_shows_the_date_and_is_one_target_with_the_clock() {
+    let mut h = harness(&["a", "b"]);
+    h.app.store.set_due(
+        0,
+        0,
+        Some(chrono::Utc::now().timestamp() + 3 * 86_400 + 600),
+    );
+    h.draw();
+    assert!(h.screen().contains("3d"), "{}", h.screen());
+    h.click(Target::DueBtn(0));
+    assert!(matches!(
+        h.app.edit.as_ref().map(|e| e.kind),
+        Some(EditKind::Due(0))
+    ));
+    h.key(KeyCode::Esc);
+    h.click(Target::Text(0)); // the label is not the text: the text still selects
+    assert!(h.app.edit.is_none());
+}
+
+#[test]
+fn presets_go_above_the_prompt_on_the_last_line() {
+    let items: Vec<String> = (0..30).map(|n| format!("todo {n}")).collect();
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    h.key(KeyCode::Char('G'));
+    h.key(KeyCode::Char('w'));
+    let prompt = h.at(Target::DuePrompt).1;
+    let chips = h.at(Target::DuePreset(Preset::Today)).1;
+    assert_eq!(
+        chips + 1,
+        prompt,
+        "no room below the last line: the chips go above"
+    );
+    // the gaps of the chip line are not the hidden todo's buttons
+    let gap = (h.at(Target::DuePreset(Preset::Clear)).0 + 20, chips);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), gap);
+    assert!(h.app.edit.is_some() && h.app.confirm.is_none());
+    h.click(Target::DuePreset(Preset::Today));
+    assert!(due_of(&h, 29).is_some());
+}
+
+#[test]
+fn a_blank_due_prompt_never_clears_the_date_on_quit_wheel_or_right_click() {
+    let mut h = harness(&["a", "b"]);
+    let due = chrono::Utc::now().timestamp() + 3 * 86_400;
+    h.app.store.set_due(0, 0, Some(due));
+    h.draw();
+    for how in 0..3 {
+        h.click(Target::DueBtn(0));
+        match how {
+            0 => {
+                let p = h.at(Target::Tab(1));
+                h.mouse(MouseEventKind::ScrollDown, p); // the wheel over the tabs commits edits
+            }
+            1 => {
+                let p = h.at(Target::Check(1));
+                h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+            }
+            _ => {}
+        }
+        h.app
+            .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(h.app.quit, "{how}");
+        h.app.quit = false;
+        assert_eq!(h.app.store.lists[0].items[0].due, Some(due), "{how}");
+        h.app.list = 0; // the tab wheel switched lists
+        h.draw();
+    }
 }

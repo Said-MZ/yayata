@@ -620,6 +620,12 @@ impl App {
 
     /// Apply and close the open edit. Returns its kind when it changed something.
     fn commit_edit(&mut self) -> Option<EditKind> {
+        self.commit_edit_as(false)
+    }
+
+    /// `clear_blank`: a blank due prompt clears the date (Enter). Without it a blank prompt is
+    /// just dropped (blur, quit, wheel), so opening the prompt and leaving never loses a date.
+    fn commit_edit_as(&mut self, clear_blank: bool) -> Option<EditKind> {
         let mut edit = self.edit.take()?;
         if !self.rebase_edit(&mut edit) {
             return None;
@@ -647,6 +653,7 @@ impl App {
                 .inspect(|&i| self.switch_list(i))
                 .is_some(),
             EditKind::RenameList(i) => self.store.rename_list(i, text),
+            EditKind::Due(_) if text.trim().is_empty() && !clear_blank => false,
             EditKind::Due(i) => {
                 if let Ok(due) = crate::due::parse(text, chrono::Local::now()) {
                     self.store.set_due(list, i, due)
@@ -717,6 +724,30 @@ impl App {
         }
     }
 
+    /// A preset chip of the due prompt: set (or clear) the date of the todo it is open for.
+    fn pick_due_preset(&mut self, preset: crate::due::Preset) {
+        let Some(mut edit) = self.edit.take() else {
+            return;
+        };
+        if !self.rebase_edit(&mut edit) {
+            return;
+        }
+        let EditKind::Due(i) = edit.kind else {
+            return;
+        };
+        let (list, now) = (self.list, chrono::Local::now());
+        let due = preset.at(now);
+        if due.is_none() && preset != crate::due::Preset::Clear {
+            return self.flash("could not set that due date");
+        }
+        self.sel = i;
+        self.tracked(|s| s.set_due(list, i, due));
+        self.flash(match due.and_then(crate::due::local) {
+            Some(t) => format!("due: {}", t.format("%a %b %d %H:%M")),
+            None => "due date cleared".to_string(),
+        });
+    }
+
     /// Enter: commit, and after a new todo reopen the box for fast entry.
     fn submit_edit(&mut self) {
         // an unreadable due date keeps the prompt open so it can be corrected
@@ -727,7 +758,7 @@ impl App {
             self.flash("due date not understood, try \"3d\" or \"fri 18:00\"");
             return;
         }
-        if self.commit_edit() == Some(EditKind::NewTodo) {
+        if self.commit_edit_as(true) == Some(EditKind::NewTodo) {
             self.start_edit(EditKind::NewTodo);
         }
     }
