@@ -2527,3 +2527,27 @@ fn the_menu_opens_above_the_pointer_near_the_bottom_and_stays_on_screen() {
     assert!(menu.bottom() <= more.1 + 1, "{menu:?} above row {}", more.1);
     assert!(menu.right() <= 90 && menu.y < more.1);
 }
+
+#[test]
+fn cancelling_after_the_menu_keeps_the_selection_and_a_paste_or_narrow_row_is_safe() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::Delete);
+    h.key(KeyCode::Esc); // cancel the delete prompt
+    assert_eq!(
+        h.app.sel, 0,
+        "delete then cancel does not move the selection"
+    );
+    h.click(Target::MoreBtn(1));
+    pick(&mut h, MenuEntry::MoveTo);
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.sel, 0, "nor does move-to then Esc");
+    h.click(Target::MoreBtn(1));
+    h.app
+        .on_event(ratatui::crossterm::event::Event::Paste("x".into()));
+    assert!(h.app.row_menu.is_none(), "a paste closes it");
+    h.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
+    h.draw();
+    h.click(Target::MoreBtn(0));
+    assert!(h.screen().contains("Indent"), "{}", h.screen());
+}

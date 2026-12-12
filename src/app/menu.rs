@@ -81,7 +81,6 @@ impl App {
             return;
         };
         let (i, list) = (menu.todo, self.list);
-        self.sel = i;
         match entry {
             MenuEntry::MoveTo => {
                 self.row_menu = Some(RowMenu {
@@ -97,13 +96,24 @@ impl App {
                     self.flash(format!("moved to {name}"));
                 }
             }
-            MenuEntry::Priority => self.prio_pick = Some(i),
-            MenuEntry::Due => self.start_edit(EditKind::Due(i)),
+            MenuEntry::Priority => {
+                self.sel = i;
+                self.prio_pick = Some(i);
+            }
+            MenuEntry::Due => {
+                self.sel = i;
+                self.start_edit(EditKind::Due(i));
+            }
             MenuEntry::Delete => self.ask_delete_todo(i),
-            MenuEntry::Indent => self.run(Action::Indent),
-            MenuEntry::Outdent => self.run(Action::Outdent),
-            MenuEntry::MoveUp => self.run(Action::MoveUp),
-            MenuEntry::MoveDown => self.run(Action::MoveDown),
+            MenuEntry::Indent | MenuEntry::Outdent | MenuEntry::MoveUp | MenuEntry::MoveDown => {
+                self.sel = i; // `run` acts on the selection
+                self.run(match entry {
+                    MenuEntry::Indent => Action::Indent,
+                    MenuEntry::Outdent => Action::Outdent,
+                    MenuEntry::MoveUp => Action::MoveUp,
+                    _ => Action::MoveDown,
+                });
+            }
         }
     }
 
