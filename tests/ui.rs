@@ -2286,3 +2286,71 @@ fn the_sort_pill_stays_clickable_with_a_long_list_name_in_a_narrow_terminal() {
     h.click(Target::SortBtn);
     assert!(h.app.sort_menu.is_some());
 }
+
+#[test]
+fn the_due_view_pill_shows_only_with_a_due_date_and_toggles_countdown_and_date() {
+    use yayata::config::DueView;
+    let mut h = harness(&["a", "b"]);
+    assert!(!h.screen().contains("countdown"), "no due date, no pill");
+    assert!(h.app.hits.iter().all(|(_, t)| *t != Target::DueViewBtn));
+    h.app.store.set_due(
+        0,
+        0,
+        Some(chrono::Utc::now().timestamp() + 3 * 86_400 + 600),
+    );
+    h.draw();
+    let due = h.app.cfg.icons.due.clone();
+    assert!(
+        h.screen().contains(&format!(" {due} countdown ")),
+        "{}",
+        h.screen()
+    );
+    assert!(h.screen().contains("3d"), "{}", h.screen());
+    h.click(Target::DueViewBtn);
+    assert_eq!(h.app.cfg.due_view, DueView::Date);
+    assert!(
+        h.screen().contains(&format!(" {due} date ")),
+        "{}",
+        h.screen()
+    );
+    assert!(
+        !h.screen().contains("3d"),
+        "the rows switched too\n{}",
+        h.screen()
+    );
+    h.key(KeyCode::Char('T')); // the key and the pill are the same switch
+    assert_eq!(h.app.cfg.due_view, DueView::Countdown);
+    assert!(h.screen().contains("countdown"), "{}", h.screen());
+    // both pills are separate targets that do not overlap
+    let rect = |t| h.app.hits.iter().find(|(_, x)| *x == t).unwrap().0;
+    let (a, b) = (rect(Target::DueViewBtn), rect(Target::SortBtn));
+    assert!(a.right() <= b.x, "{a:?} {b:?}");
+    h.click(Target::SortBtn);
+    assert!(
+        h.app.sort_menu.is_some(),
+        "the sort pill still works beside it"
+    );
+}
+
+#[test]
+fn both_header_pills_stay_on_their_hit_rects_in_a_narrow_terminal() {
+    let mut h = harness(&["a"]);
+    h.app.store.set_due(
+        0,
+        0,
+        Some(chrono::Utc::now().timestamp() + 3 * 86_400 + 600),
+    );
+    for width in [40, 34, 30] {
+        h.term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        h.draw();
+        for (target, word) in [(Target::DueViewBtn, "countdown"), (Target::SortBtn, "Sort")] {
+            let Some((rect, _)) = h.app.hits.iter().find(|(_, t)| *t == target).copied() else {
+                continue; // cut off by the border: no target, nothing to misclick
+            };
+            let cells: String = (rect.x..rect.right())
+                .map(|x| h.term.backend().buffer()[(x, rect.y)].symbol().to_string())
+                .collect();
+            assert!(cells.contains(word), "{width}: {target:?} {cells:?}");
+        }
+    }
+}

@@ -1,5 +1,5 @@
 //! The todo rows, the "add" row and the scrollbar.
-use super::{Out, block, fit, width};
+use super::{Out, block, cols, fit, width};
 use crate::{
     app::{App, EditKind, INDENT, Target, Viewport},
     config::DueView,
@@ -14,6 +14,36 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
+
+/// The buttons of the list header, left to right: the due view toggle (only while the list has a
+/// due date, so a plain list stays quiet) and the Sort pill.
+fn header_pills(app: &App) -> Vec<(Span<'static>, Target)> {
+    let mut pills = vec![];
+    if app.store.lists[app.list]
+        .items
+        .iter()
+        .any(|t| t.due.is_some())
+    {
+        pills.push((due_view_pill(app), Target::DueViewBtn));
+    }
+    pills.push((sort_pill(app), Target::SortBtn));
+    pills
+}
+
+/// ` ◷ countdown ` or ` ◷ date `: what the due labels show now; a click switches.
+fn due_view_pill(app: &App) -> Span<'static> {
+    let (theme, icons) = (app.cfg.theme, &app.cfg.icons);
+    let view = match app.cfg.due_view {
+        DueView::Countdown => "countdown",
+        DueView::Date => "date",
+    };
+    let style = if app.hover == Some(Target::DueViewBtn) {
+        Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(theme.dim)
+    };
+    Span::styled(format!(" {} {view} ", icons.due), style)
+}
 
 /// The Sort pill in the list header: a dim `Sort` button, or while the list is kept sorted the
 /// lock and the key it is kept by. Either opens the sort menu.
@@ -52,17 +82,39 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
         Style::new().fg(theme.fg).add_modifier(Modifier::BOLD),
     );
     let progress = Span::styled(format!(" {done}/{total} done "), Style::new().fg(theme.dim));
-    let pill = sort_pill(app);
+    let pills = header_pills(app);
     let outer = block(app, app.edit.is_some())
         .title(Line::from(title))
-        .title(Line::from(vec![pill.clone(), progress.clone()]).right_aligned());
+        .title(
+            Line::from(
+                pills
+                    .iter()
+                    .map(|(pill, _)| pill.clone())
+                    .chain([progress.clone()])
+                    .collect::<Vec<_>>(),
+            )
+            .right_aligned(),
+        );
     frame.render_widget(outer, area);
-    // the right-aligned title ends one column before the corner
-    let pill_x = (area.right() - 1)
-        .saturating_sub(u16::try_from(progress.width() + pill.width()).unwrap_or(u16::MAX));
-    if pill_x > area.x {
-        let w = u16::try_from(pill.width()).unwrap_or(0);
-        out.hit(Rect::new(pill_x, area.y, w, 1), Target::SortBtn);
+    // The right-aligned title ends one column before the corner; one too wide for the border
+    // starts at the left corner instead and is cut off on the right.
+    let total = pills
+        .iter()
+        .map(|(pill, _)| cols(pill.width()))
+        .sum::<u16>()
+        + cols(progress.width());
+    let inner = area.width.saturating_sub(2);
+    let mut x = if total > inner {
+        area.x + 1
+    } else {
+        area.right() - 1 - total
+    };
+    for (pill, target) in &pills {
+        let w = cols(pill.width());
+        if x + w < area.right() {
+            out.hit(Rect::new(x, area.y, w, 1), *target);
+        }
+        x += w;
     }
 
     let rows = view.rows;
