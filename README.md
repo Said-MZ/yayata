@@ -43,7 +43,7 @@ Use a [Nerd Font](https://www.nerdfonts.com) for the default icons, or set `icon
 
 ## Keyboard (defaults)
 
-`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `z` folds (a child folds its parent), `p` then a digit `0`-`7` sets the priority (P0 is highest; any other key cancels) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
+`j`/`k` move, `g`/`G` first/last, `space` or `x` toggle, `a` add, `e` or `enter` edit, `d` delete, `u` undo, `ctrl+r` redo, `K`/`J` swap the todo with its previous/next sibling, `>`/`<` nest it under the todo above / move it out of its parent, `s` opens the sort menu (`j`/`k`, `enter`, `esc`), `z` folds (a child folds its parent), `p` then a digit `0`-`7` sets the priority (P0 is highest; any other key cancels) and `P` clears it, `H`/`L` move the list left/right, `tab`/`l`/`→` and `backtab`/`h`/`←` switch list (wraps around), `n` new list, `r` rename list, `D` delete list, `t` cycle theme, `?` help, `q` quit. While editing: `enter`, `esc`, arrows, `home`/`end`, `ctrl+u` clears.
 
 ## Command line and agent skill
 
@@ -70,7 +70,7 @@ yayata skill install     # copies skills/yayata/SKILL.md to ~/.claude/skills/yay
 
 Todos are stored as JSON in `~/.local/share/yayata/todos.json` (`$XDG_DATA_HOME` is honored, or set `$YAYATA_DATA`). Debug builds (`cargo run`) use `~/.local/share/yayata-dev/todos.json` instead, so development never touches your real todos; `--help` prints the active path in debug builds. `$YAYATA_DATA` overrides both. The file is saved after every change. Undo history lives only in memory.
 
-Todos nest to any depth. Each todo in the file is flat, in outline order, with an `"id"` and an optional `"depth"` (0 when absent) and `"collapsed"`. Files written before nesting or ids have none of these: they load as top-level todos, get ids in order, and keep everything else. The app and the command line write the file under `<file>.lock`; the app never overwrites a file that changed since it last read it. An older yayata that reads a nested file shows the todos flat and loses nothing, but it drops `depth` the next time it saves.
+Todos nest to any depth. Each todo in the file is flat, in outline order, with an `"id"` and an optional `"depth"` (0 when absent) and `"collapsed"`. Files written before nesting or ids have none of these: they load as top-level todos, get ids in order, and keep everything else. The app and the command line write the file under `<file>.lock`; the app never overwrites a file that changed since it last read it. A list kept sorted has `"sort": "priority"`, `"name"` or `"status"`. An older yayata that reads a nested file shows the todos flat and loses nothing, but it drops `depth` the next time it saves.
 
 ## Config
 

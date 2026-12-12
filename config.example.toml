@@ -51,6 +51,7 @@ padding = 1           # horizontal padding inside the todo list (0-4)
 # indent       = [">"]   # nest under the todo above
 # priority     = ["p"]   # then a digit 0-7 sets P0 (highest) to P7
 # clear_priority = ["P"]
+# sort         = ["s"]   # menu: sort once, or keep sorted by priority/name/status
 # outdent      = ["<"]   # move out of its parent
 # fold         = ["z"]   # fold or unfold the children
 # next_list   = ["tab", "l", "right"]

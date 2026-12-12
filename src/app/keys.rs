@@ -1,5 +1,5 @@
 //! Keyboard handling: configurable vim-style actions, and the inline text editor keys.
-use super::{App, EditKind};
+use super::{App, EditKind, SortRow};
 use crate::config::Action;
 use crate::model::MAX_PRIORITY;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -20,6 +20,8 @@ impl App {
             self.edit_key(key);
         } else if self.show_help {
             self.show_help = false;
+        } else if self.sort_menu.is_some() {
+            self.sort_menu_key(key);
         } else if self.setting_priority {
             self.priority_key(key);
         } else if let Some(action) = self.cfg.keys.action_for(&key) {
@@ -55,8 +57,52 @@ impl App {
             _ => None,
         };
         if let Some(level) = level.filter(|&l| l <= MAX_PRIORITY) {
-            self.store.set_priority(self.list, self.sel, Some(level));
+            let (list, sel) = (self.list, self.sel);
+            self.tracked(|s| s.set_priority(list, sel, Some(level)));
         }
+    }
+
+    /// The sort menu is modal: j/k or arrows move, enter picks, esc or s closes.
+    fn sort_menu_key(&mut self, key: KeyEvent) {
+        let rows = SortRow::all(self.store.locked(self.list).is_some());
+        let at = self.sort_menu.unwrap_or(0).min(rows.len() - 1);
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.sort_menu = Some((at + 1).min(rows.len() - 1));
+            }
+            KeyCode::Up | KeyCode::Char('k') => self.sort_menu = Some(at.saturating_sub(1)),
+            KeyCode::Enter => {
+                self.sort_menu = None;
+                self.apply_sort(rows[at]);
+            }
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit_now(),
+            KeyCode::Esc | KeyCode::Char('s' | 'q') => self.sort_menu = None,
+            _ => {}
+        }
+    }
+
+    fn apply_sort(&mut self, row: SortRow) {
+        let list = self.list;
+        let (changed, said) = match row {
+            SortRow::Once(k) if self.store.locked(list).is_some() => (
+                self.tracked(|s| s.sort_list(list, k, false)),
+                format!("sorted by {} and unlocked", k.label()),
+            ),
+            SortRow::Once(k) => (
+                self.tracked(|s| s.sort_list(list, k, false)),
+                format!("sorted by {}", k.label()),
+            ),
+            SortRow::Keep(k) => (
+                self.tracked(|s| s.sort_list(list, k, true)),
+                format!("kept sorted by {}", k.label()),
+            ),
+            SortRow::Unlock => (self.store.unlock(list), "unlocked: manual order".into()),
+        };
+        self.flash(if changed {
+            said
+        } else {
+            "already in that order".into()
+        });
     }
 
     fn edit_key(&mut self, key: KeyEvent) {
@@ -84,7 +130,7 @@ impl App {
             Action::Top => self.sel = row(rows.first()),
             Action::Bottom => self.sel = row(rows.last()),
             Action::Toggle => {
-                self.store.toggle(list, sel);
+                self.tracked(|s| s.toggle(list, sel));
             }
             Action::Add => self.start_edit(EditKind::NewTodo),
             Action::Edit => self.start_edit(EditKind::Todo(sel)),
@@ -93,6 +139,7 @@ impl App {
             Action::Redo => self.redo(),
             Action::MoveUp => self.move_sel(true),
             Action::MoveDown => self.move_sel(false),
+            Action::Indent | Action::Outdent if self.refuse_if_locked() => {}
             Action::Indent => {
                 self.store.indent(list, sel);
             }
@@ -107,8 +154,9 @@ impl App {
                 self.flash("priority: press 0-7 (0 is highest), anything else cancels");
             }
             Action::ClearPriority => {
-                self.store.set_priority(list, sel, None);
+                self.tracked(|s| s.set_priority(list, sel, None));
             }
+            Action::Sort => self.sort_menu = Some(0),
             Action::MoveListLeft => self.move_tab(list.checked_sub(1)),
             Action::MoveListRight => self.move_tab(Some(list + 1)),
             Action::NextList => self.switch_list((list + 1) % self.store.lists.len()),
@@ -136,6 +184,9 @@ impl App {
 
     /// Swap the todo with its previous or next sibling.
     fn move_sel(&mut self, up: bool) {
+        if self.refuse_if_locked() {
+            return;
+        }
         if let Some(to) = self.store.move_sibling(self.list, self.sel, up) {
             self.sel = to;
         }

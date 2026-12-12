@@ -46,6 +46,9 @@ impl App {
 
     /// Wheel over the tabs switches list; anywhere else it scrolls the todos.
     fn scroll(&mut self, wheel: Wheel, target: Option<Target>) {
+        if self.sort_menu.is_some() {
+            return; // the menu is modal
+        }
         if matches!(target, Some(Target::Tab(_) | Target::NewTab)) {
             // finish any inline edit before the list changes under it
             self.commit_edit();
@@ -65,6 +68,9 @@ impl App {
     }
 
     fn right_click(&mut self, target: Option<Target>) {
+        if self.sort_menu.take().is_some() {
+            return;
+        }
         if self.show_help {
             self.show_help = false;
         } else if self.confirm.is_some() {
@@ -117,6 +123,9 @@ impl App {
             self.show_help = false;
             return;
         }
+        if self.sort_menu.take().is_some() {
+            return; // any click closes the sort menu
+        }
         if self.confirm.is_some() {
             // the prompt is modal: only its Delete button deletes, any other click cancels
             self.answer(target == Some(Target::ConfirmDelete));
@@ -140,7 +149,8 @@ impl App {
             Target::NewTab => self.start_edit(EditKind::NewList),
             Target::Check(i) => {
                 self.sel = i;
-                self.store.toggle(self.list, i);
+                let list = self.list;
+                self.tracked(|s| s.toggle(list, i));
             }
             Target::Text(i) if double => {
                 self.sel = i;
@@ -218,6 +228,9 @@ impl App {
     /// Live move: the todo follows the pointer row, and its depth follows the pointer's
     /// sideways travel since the drag began (clamped to what its neighbours allow).
     pub(super) fn drag_to(&mut self, col: u16, y: u16) {
+        if self.drag.is_some() && self.refuse_if_locked() {
+            return;
+        }
         let Some(drag) = self.drag.as_mut() else {
             return;
         };

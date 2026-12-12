@@ -24,6 +24,7 @@ pub enum Action {
     Fold,
     Priority,
     ClearPriority,
+    Sort,
     NextList,
     PrevList,
     NewList,
@@ -34,7 +35,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 27] = [
+    pub const ALL: [Action; 28] = [
         Action::Quit,
         Action::Down,
         Action::Up,
@@ -55,6 +56,7 @@ impl Action {
         Action::Fold,
         Action::Priority,
         Action::ClearPriority,
+        Action::Sort,
         Action::NextList,
         Action::PrevList,
         Action::NewList,
@@ -88,6 +90,7 @@ impl Action {
             Action::Fold => "fold",
             Action::Priority => "priority",
             Action::ClearPriority => "clear_priority",
+            Action::Sort => "sort",
             Action::NextList => "next_list",
             Action::PrevList => "prev_list",
             Action::NewList => "new_list",
@@ -121,6 +124,7 @@ impl Action {
             Action::Fold => "fold / unfold",
             Action::Priority => "set priority (then 0-7)",
             Action::ClearPriority => "clear priority",
+            Action::Sort => "sort / keep sorted",
             Action::NextList => "next list",
             Action::PrevList => "previous list",
             Action::NewList => "new list",
@@ -153,6 +157,7 @@ impl Action {
             Action::Fold => &["z"],
             Action::Priority => &["p"],
             Action::ClearPriority => &["P"],
+            Action::Sort => &["s"],
             Action::NextList => &["tab", "l", "right"],
             Action::PrevList => &["backtab", "h", "left"],
             Action::NewList => &["n"],

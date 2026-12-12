@@ -9,7 +9,7 @@ pub use hit::{Button, HitMap, Target};
 
 use crate::{
     config::{Config, THEMES},
-    model::{self, Stamp, Store, StoreError},
+    model::{self, SortKey, Stamp, Store, StoreError},
 };
 use ratatui::{
     crossterm::event::{Event, KeyEventKind, MouseEventKind},
@@ -25,6 +25,38 @@ use std::{
 pub enum Pending {
     Todo(usize),
     List(usize),
+}
+
+/// A row of the sort menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortRow {
+    /// Reorder now; manual order stays free afterwards.
+    Once(SortKey),
+    /// Reorder now and keep the order enforced.
+    Keep(SortKey),
+    Unlock,
+}
+
+impl SortRow {
+    /// The menu for a list: every key once, every key kept, and Unlock when the list is locked.
+    #[must_use]
+    pub fn all(locked: bool) -> Vec<SortRow> {
+        let keys = SortKey::ALL.iter().copied();
+        let once = keys.clone().map(SortRow::Once);
+        let keep = keys.map(SortRow::Keep);
+        once.chain(keep)
+            .chain(locked.then_some(SortRow::Unlock))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            SortRow::Once(k) => format!("Sort once by {}", k.label()),
+            SortRow::Keep(k) => format!("Keep sorted by {}", k.label()),
+            SortRow::Unlock => "Unlock (manual order)".into(),
+        }
+    }
 }
 
 /// What an open delete prompt is about, by identity, to survive a reload.
@@ -250,6 +282,8 @@ pub struct App {
     pub show_help: bool,
     /// `p` was pressed and the next key is the priority digit.
     setting_priority: bool,
+    /// The open sort menu and its highlighted row.
+    pub sort_menu: Option<usize>,
     pub quit: bool,
     pub msg: Option<Flash>,
     drag: Option<Drag>,
@@ -278,6 +312,7 @@ impl App {
             edit_pos: None,
             show_help: false,
             setting_priority: false,
+            sort_menu: None,
             quit: false,
             msg: None,
             drag: None,
@@ -328,6 +363,33 @@ impl App {
             text: text.into(),
             at: Instant::now(),
         });
+    }
+
+    /// Run a store change that may re-sort a kept-sorted list, and keep the selection on the
+    /// same todo.
+    pub(super) fn tracked<T>(&mut self, change: impl FnOnce(&mut Store) -> T) -> T {
+        let id = self.store.item(self.list, self.sel).map(|t| t.id);
+        let result = change(&mut self.store);
+        if let Some((l, i)) = id.and_then(|id| self.store.locate(id))
+            && l == self.list
+            && i != self.sel
+        {
+            self.sel = i;
+            if let Some(row) = self.row_of(i) {
+                self.view.show_row(row); // the todo may have moved off screen
+            }
+        }
+        result
+    }
+
+    /// True (with a hint in the status line) when the list is kept sorted, so manual moves
+    /// are refused.
+    pub(super) fn refuse_if_locked(&mut self) -> bool {
+        let Some(key) = self.store.locked(self.list) else {
+            return false;
+        };
+        self.flash(format!("kept sorted by {}: press s to unlock", key.label()));
+        true
     }
 
     #[must_use]
@@ -389,6 +451,7 @@ impl App {
             Err(e) => return self.flash(format!("cannot reload: {e}")),
         };
         let anchor = self.anchor();
+        self.sort_menu = None; // its rows and list may not exist any more
         let dropped = self.saver.is_dirty(&self.store);
         self.store = store;
         self.saver.saved_rev = self.store.rev();
@@ -567,7 +630,7 @@ impl App {
                 self.flash("empty text ignored (d deletes)");
                 false
             }
-            EditKind::Todo(i) => self.store.edit(list, i, text),
+            EditKind::Todo(i) => self.tracked(|s| s.edit(list, i, text)),
             EditKind::NewList => self
                 .store
                 .add_list(text)
@@ -721,7 +784,7 @@ impl App {
 
     fn undo(&mut self) {
         let lists_before = self.store.lists.len();
-        let done = self.store.undo();
+        let done = self.tracked(Store::undo);
         self.report_history(done, "undo");
         // undoing a list delete brings that list (and the user's view of it) back
         if done
@@ -734,7 +797,7 @@ impl App {
     }
 
     fn redo(&mut self) {
-        let done = self.store.redo();
+        let done = self.tracked(Store::redo);
         self.report_history(done, "redo");
         self.clamp();
     }

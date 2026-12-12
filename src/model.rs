@@ -1,5 +1,6 @@
 //! Core todo logic: lists, items, undo/redo and JSON persistence. No UI code here.
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::{
     fs,
     fs::TryLockError,
@@ -32,23 +33,85 @@ pub struct Todo {
 /// Lowest priority level (P7).
 pub const MAX_PRIORITY: u8 = 7;
 
+/// `items` is one group of siblings with their descendants (the first todo is a sibling).
+fn sorted_siblings(items: Vec<Todo>, key: SortKey) -> Vec<Todo> {
+    let base = items.first().map_or(0, |t| t.depth);
+    let mut groups: Vec<Vec<Todo>> = vec![];
+    for todo in items {
+        match groups.last_mut() {
+            Some(group) if todo.depth > base => group.push(todo),
+            _ => groups.push(vec![todo]),
+        }
+    }
+    groups.sort_by(|a, b| key.compare(&a[0], &b[0]));
+    let mut out = vec![];
+    for mut group in groups {
+        let rest = group.split_off(1);
+        out.append(&mut group);
+        out.append(&mut sorted_siblings(rest, key));
+    }
+    out
+}
+
 #[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde's skip_serializing_if needs
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
     *n == T::default()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Declares the sort keys. A new key is one line: variant, label, and a comparison of two
+/// todos. Equal todos keep their current order (the sort is stable).
+macro_rules! sort_keys {
+    ($($name:ident, $label:literal, $cmp:expr;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum SortKey { $($name,)* }
+
+        impl SortKey {
+            pub const ALL: &'static [SortKey] = &[$(SortKey::$name,)*];
+
+            #[must_use]
+            pub fn label(self) -> &'static str {
+                match self { $(SortKey::$name => $label,)* }
+            }
+
+            fn compare(self, a: &Todo, b: &Todo) -> Ordering {
+                match self { $(SortKey::$name => ($cmp)(a, b),)* }
+            }
+        }
+    };
+}
+
+sort_keys! {
+    // P0 first, todos without a priority last
+    Priority, "Priority", |a: &Todo, b: &Todo| {
+        let rank = |t: &Todo| t.priority.map_or((true, 0), |p| (false, p));
+        rank(a).cmp(&rank(b))
+    };
+    Name, "Name", |a: &Todo, b: &Todo| a.text.to_lowercase().cmp(&b.text.to_lowercase());
+    // open before done
+    Status, "Status", |a: &Todo, b: &Todo| a.done.cmp(&b.done);
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct List {
     pub name: String,
     pub items: Vec<Todo>,
+    /// "Keep sorted": the key the order is enforced by. None when the list is in manual order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<SortKey>,
 }
 
 impl List {
     fn named(name: &str) -> Self {
         List {
             name: name.into(),
-            items: vec![],
+            ..List::default()
         }
+    }
+
+    /// Sort every group of siblings by `key`; a todo's children always stay with it, under it.
+    pub fn sort_by(&mut self, key: SortKey) {
+        self.items = sorted_siblings(std::mem::take(&mut self.items), key);
     }
 
     /// Repair depths so no todo is nested deeper than one below the todo before it, and
@@ -298,6 +361,7 @@ impl Store {
     /// Repair depths and give todos without an id one (ids are never reused within a store).
     fn tidy(&mut self) {
         self.lists.iter_mut().for_each(List::normalize);
+        (0..self.lists.len()).for_each(|l| self.resort(l)); // a file edited by hand or by an older yayata
         let mut next = self.next_id.max(self.top_id());
         let todos = self.lists.iter_mut().flat_map(|l| &mut l.items);
         for todo in todos.filter(|t| t.id == 0) {
@@ -344,6 +408,7 @@ impl Store {
                     todo("Drag the handle to reorder; drag it right to nest", false),
                     todo("Press u (or click Undo) after deleting", false),
                 ],
+                ..List::default()
             },
             List::named("Later"),
         ])
@@ -482,6 +547,47 @@ impl Store {
         self.history.record(&self.lists);
     }
 
+    /// Put a keep-sorted list back in order. Every `Store` change calls it; only a caller of
+    /// `move_subtree_free` needs to.
+    pub fn resort(&mut self, list: usize) {
+        if let Some(key) = self.lists[list].sort {
+            self.lists[list].sort_by(key);
+        }
+    }
+
+    /// The key a list is kept sorted by, if it is locked.
+    #[must_use]
+    pub fn locked(&self, list: usize) -> Option<SortKey> {
+        self.lists.get(list)?.sort
+    }
+
+    /// Sort the list by `key` now. With `keep`, the order stays enforced afterwards and manual
+    /// moves are refused. False (and no undo step) when nothing changes.
+    pub fn sort_list(&mut self, list: usize, key: SortKey, keep: bool) -> bool {
+        let Some(current) = self.lists.get(list) else {
+            return false;
+        };
+        let mut sorted = current.clone();
+        sorted.sort_by(key);
+        sorted.sort = keep.then_some(key);
+        if sorted == *current {
+            return false;
+        }
+        self.snapshot();
+        self.lists[list] = sorted;
+        true
+    }
+
+    /// Go back to manual order, keeping the order as it is.
+    pub fn unlock(&mut self, list: usize) -> bool {
+        if self.locked(list).is_none() {
+            return false;
+        }
+        self.snapshot();
+        self.lists[list].sort = None;
+        true
+    }
+
     /// Returns the new item index, or None for blank text / bad list.
     pub fn add(&mut self, list: usize, text: &str) -> Option<usize> {
         let text = text.trim();
@@ -496,7 +602,8 @@ impl Store {
             id,
             ..Todo::default()
         });
-        Some(items.len() - 1)
+        self.resort(list);
+        self.lists[list].items.iter().position(|t| t.id == id)
     }
 
     pub fn toggle(&mut self, list: usize, i: usize) -> bool {
@@ -506,6 +613,7 @@ impl Store {
         self.snapshot();
         let todo = &mut self.lists[list].items[i];
         todo.done = !todo.done;
+        self.resort(list);
         true
     }
 
@@ -532,6 +640,7 @@ impl Store {
             todo.depth -= base;
         }
         self.lists[to].items.append(&mut block);
+        self.resort(to);
         true
     }
 
@@ -545,6 +654,7 @@ impl Store {
             Some(todo) if todo.priority != priority => {
                 self.snapshot();
                 self.lists[list].items[i].priority = priority;
+                self.resort(list);
                 true
             }
             Some(_) => true,
@@ -559,6 +669,7 @@ impl Store {
             Some(todo) if !text.is_empty() && todo.text != text => {
                 self.snapshot();
                 self.lists[list].items[i].text = text.into();
+                self.resort(list);
                 true
             }
             _ => false,
@@ -576,10 +687,26 @@ impl Store {
         removed
     }
 
+    /// Manual move; None when the list is kept sorted (see `move_subtree_free`).
+    pub fn move_subtree(
+        &mut self,
+        list: usize,
+        from: usize,
+        gap: usize,
+        depth: usize,
+        undo: Undo,
+    ) -> Option<usize> {
+        if self.locked(list).is_some() {
+            return None;
+        }
+        self.move_subtree_free(list, from, gap, depth, undo)
+    }
+
     /// Move the todo at `from` with its children so it starts at index `gap` of the list
     /// without them, nested at `depth` (clamped to what its new neighbours allow). Opens
-    /// the new parent. Returns the new index, or None when nothing changes.
-    pub fn move_subtree(
+    /// the new parent. Returns the new index, or None when nothing changes. Ignores a
+    /// keep-sorted lock, so the caller must `resort` (only `add --under` needs this).
+    pub fn move_subtree_free(
         &mut self,
         list: usize,
         from: usize,
@@ -765,6 +892,7 @@ mod tests {
         let mut s = Store::new(vec![List {
             name: "A".into(),
             items: vec![],
+            ..List::default()
         }]);
         for t in ["one", "two", "three"] {
             s.add(0, t);
@@ -805,6 +933,143 @@ mod tests {
             l.items[0].priority, None,
             "a hand-edited level above P7 is dropped"
         );
+    }
+
+    fn stree(spec: &[&str]) -> Store {
+        let items = spec
+            .iter()
+            .map(|s| {
+                let mut p = s.split(':');
+                let text = p.next().unwrap().into();
+                let depth = p.next().unwrap().parse().unwrap();
+                let priority = p.next().map(|p| p.parse().unwrap());
+                let done = p.next().is_some();
+                Todo {
+                    text,
+                    done,
+                    depth,
+                    priority,
+                    ..Todo::default()
+                }
+            })
+            .collect();
+        Store::new(vec![List {
+            name: "T".into(),
+            items,
+            ..List::default()
+        }])
+    }
+
+    #[test]
+    fn sort_keys_order_and_ties_keep_the_current_order() {
+        // text:depth:priority[:done]
+        let mut s = stree(&["c:0:2", "a:0", "b:0:0", "d:0:2", "e:0"]);
+        assert!(s.sort_list(0, SortKey::Priority, false));
+        assert_eq!(
+            sshape(&s),
+            ["b:0", "c:0", "d:0", "a:0", "e:0"],
+            "P0 first, none last, ties stable"
+        );
+        let mut s = stree(&["b:0", "A:0", "c:0"]);
+        s.sort_list(0, SortKey::Name, false);
+        assert_eq!(sshape(&s), ["A:0", "b:0", "c:0"], "case-insensitive");
+        let mut s = stree(&["x:0:5:d", "y:0", "z:0:5:d", "w:0"]);
+        s.sort_list(0, SortKey::Status, false);
+        assert_eq!(
+            sshape(&s),
+            ["y:0", "w:0", "x:0", "z:0"],
+            "open first, ties stable"
+        );
+        assert!(
+            !s.sort_list(0, SortKey::Status, false),
+            "already sorted is not a change"
+        );
+        assert_eq!(s.locked(0), None, "sort once does not lock");
+    }
+
+    #[test]
+    fn nested_todos_sort_per_sibling_group_and_children_stay_under_their_parent() {
+        let mut s = stree(&["b:0", "z:1", "y:1", "a:0", "q:1", "p:2", "o:2"]);
+        s.sort_list(0, SortKey::Name, false);
+        assert_eq!(
+            sshape(&s),
+            ["a:0", "q:1", "o:2", "p:2", "b:0", "y:1", "z:1"]
+        );
+    }
+
+    #[test]
+    fn keep_sorted_orders_new_edited_and_checked_todos_and_refuses_manual_moves() {
+        let mut s = stree(&["b:0", "d:0"]);
+        s.sort_list(0, SortKey::Name, true);
+        assert_eq!(s.locked(0), Some(SortKey::Name));
+        let i = s.add(0, "c").unwrap();
+        assert_eq!(
+            (i, sshape(&s)),
+            (1, ["b:0", "c:0", "d:0"].map(String::from).to_vec())
+        );
+        s.edit(0, 0, "e");
+        assert_eq!(sshape(&s), ["c:0", "d:0", "e:0"]);
+        assert!(s.move_sibling(0, 0, false).is_none());
+        assert!(!s.indent(0, 1));
+        assert!(s.outdent(0, 1).is_none());
+        assert!(s.move_subtree(0, 0, 2, 0, Undo::New).is_none());
+        assert_eq!(sshape(&s), ["c:0", "d:0", "e:0"]);
+        s.sort_list(0, SortKey::Status, true);
+        s.toggle(0, 0);
+        assert_eq!(
+            sshape(&s),
+            ["d:0", "e:0", "c:0"],
+            "a checked todo drops below the open ones"
+        );
+        s.sort_list(0, SortKey::Priority, true);
+        s.set_priority(0, 2, Some(1));
+        assert_eq!(
+            s.lists[0].items[0].text, "c",
+            "the new P1 jumps to the front"
+        );
+        let json = serde_json::to_string(&s.lists[0]).unwrap();
+        assert!(json.contains("\"sort\":\"priority\""), "{json}");
+        assert!(s.unlock(0));
+        assert!(s.move_sibling(0, 0, false).is_some(), "manual again");
+        assert!(!serde_json::to_string(&s.lists[0]).unwrap().contains("sort"));
+    }
+
+    #[test]
+    fn undo_restores_order_and_lock_together_and_a_moved_todo_lands_sorted() {
+        let mut s = stree(&["b:0", "a:0"]);
+        s.sort_list(0, SortKey::Name, true);
+        s.undo();
+        assert_eq!(
+            (sshape(&s), s.locked(0)),
+            (["b:0", "a:0"].map(String::from).to_vec(), None)
+        );
+        s.sort_list(0, SortKey::Name, true);
+        s.add_list("Other");
+        s.add(1, "zed");
+        s.add(1, "aaa");
+        s.move_to_list(1, 1, 0);
+        assert_eq!(sshape(&s)[0], "a:0");
+        assert_eq!(s.lists[0].items[0].text, "a");
+        assert_eq!(
+            s.lists[0].items[1].text, "aaa",
+            "joined the locked list in sorted place"
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_locked_list_out_of_order_is_sorted_on_load() {
+        let json = r#"{"lists":[{"name":"L","sort":"name","items":[{"text":"b","done":false},{"text":"a","done":false}]}]}"#;
+        let mut store: Store = serde_json::from_str(json).unwrap();
+        store.tidy();
+        assert_eq!(sshape(&store), ["a:0", "b:0"]);
+    }
+
+    fn sshape(s: &Store) -> Vec<String> {
+        s.lists[0]
+            .items
+            .iter()
+            .map(|t| format!("{}:{}", t.text, t.depth))
+            .collect()
     }
 
     #[test]
@@ -971,6 +1236,7 @@ mod tests {
         let mut s = Store::new(vec![List {
             name: "A".into(),
             items: vec![],
+            ..List::default()
         }]);
         for i in 0..(UNDO_LIMIT + 20) {
             s.add(0, &format!("t{i}"));
@@ -1008,6 +1274,7 @@ mod tests {
         Store::new(vec![List {
             name: "T".into(),
             items,
+            ..List::default()
         }])
     }
     fn shape(s: &Store) -> Vec<String> {

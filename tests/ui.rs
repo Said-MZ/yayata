@@ -42,10 +42,12 @@ fn harness(items: &[&str]) -> H {
         List {
             name: "Inbox".into(),
             items: items.iter().map(|s| todo(s)).collect(),
+            ..List::default()
         },
         List {
             name: "Work".into(),
             items: vec![],
+            ..List::default()
         },
     ]);
     let mut h = H {
@@ -284,10 +286,12 @@ fn harness_saving(items: &[&str], path: std::path::PathBuf) -> H {
         List {
             name: "Inbox".into(),
             items: items.iter().map(|s| todo(s)).collect(),
+            ..List::default()
         },
         List {
             name: "Work".into(),
             items: vec![todo("w0"), todo("w1")],
+            ..List::default()
         },
     ]);
     let mut h = H {
@@ -461,10 +465,12 @@ fn harness_with(items: &[&str], config: &str) -> H {
         List {
             name: "Inbox".into(),
             items: items.iter().map(|s| todo(s)).collect(),
+            ..List::default()
         },
         List {
             name: "Work".into(),
             items: vec![],
+            ..List::default()
         },
     ]);
     let cfg = Config::from_toml(config).unwrap();
@@ -899,10 +905,12 @@ fn prompt_fits_the_narrowest_terminal() {
         List {
             name: "A very long list name indeed".into(),
             items: vec![todo("a todo with a rather long text to be cut")],
+            ..List::default()
         },
         List {
             name: "Two".into(),
             items: vec![],
+            ..List::default()
         },
     ]);
     let mut h = H {
@@ -1404,6 +1412,115 @@ fn p_then_a_digit_sets_the_priority_tag_and_capital_p_clears_it() {
     );
 }
 
+fn pick_sort(h: &mut H, downs: usize) {
+    h.key(KeyCode::Char('s'));
+    for _ in 0..downs {
+        h.key(KeyCode::Char('j'));
+    }
+    h.key(KeyCode::Enter);
+}
+
+#[test]
+fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
+    let path = tmp("sort").join("t.json");
+    let mut h = harness_saving(&["pear", "apple", "fig"], path.clone());
+    h.key(KeyCode::Char('s'));
+    assert!(h.screen().contains("Keep sorted by Name"), "{}", h.screen());
+    h.key(KeyCode::Esc);
+    pick_sort(&mut h, 1); // Sort once by Name
+    assert_eq!(h.texts(), ["apple", "fig", "pear"]);
+    assert!(!h.screen().contains("locked: "), "sort once does not lock");
+    assert_eq!(h.app.sel, 2, "the selection stays on pear");
+    h.key(KeyCode::Char('g'));
+    h.key(KeyCode::Char('K')); // manual order works afterwards
+    assert_eq!(
+        h.texts(),
+        ["apple", "fig", "pear"],
+        "apple is already first"
+    );
+    h.key(KeyCode::Char('j'));
+    h.key(KeyCode::Char('K'));
+    assert_eq!(h.texts(), ["fig", "apple", "pear"]);
+
+    pick_sort(&mut h, 4); // Keep sorted by Name
+    assert!(h.screen().contains("locked: Name"), "{}", h.screen());
+    assert_eq!(
+        saved(&path).lists[0].sort,
+        Some(yayata::model::SortKey::Name)
+    );
+    h.key(KeyCode::Char('K'));
+    assert!(h.screen().contains("kept sorted by Name"), "{}", h.screen());
+    assert_eq!(h.texts(), ["apple", "fig", "pear"]);
+    h.key(KeyCode::Char('>'));
+    assert_eq!(saved(&path).lists[0].items[1].depth, 0);
+
+    h.key(KeyCode::Char('a')); // a new todo goes to its sorted place, and is selected
+    h.type_str("banana");
+    h.key(KeyCode::Enter);
+    h.key(KeyCode::Esc); // adding stays open for the next todo
+    assert_eq!(h.texts(), ["apple", "banana", "fig", "pear"]);
+    assert_eq!(h.app.sel, 1);
+    h.key(KeyCode::Char('e')); // an edit moves it, and the selection follows
+    h.key(KeyCode::Home);
+    h.type_str("z");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.texts(), ["apple", "fig", "pear", "zbanana"]);
+    assert_eq!(h.app.sel, 3);
+
+    h.key(KeyCode::Char('s'));
+    for _ in 0..6 {
+        h.key(KeyCode::Char('j'));
+    }
+    h.key(KeyCode::Enter); // Unlock
+    assert!(!h.screen().contains("locked: Name"), "{}", h.screen());
+    assert_eq!(saved(&path).lists[0].sort, None);
+    h.key(KeyCode::Char('u'));
+    assert!(
+        h.screen().contains("locked: Name"),
+        "undo brings the lock back"
+    );
+}
+
+#[test]
+fn undo_follows_the_todo_and_the_sort_menu_ignores_the_wheel() {
+    let mut h = harness(&["b", "a", "c"]);
+    pick_sort(&mut h, 3); // Keep sorted by Priority (all tied: order stays)
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('0')); // b gets P0 and stays first
+    h.key(KeyCode::Char('j'));
+    h.key(KeyCode::Char('j')); // on c
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('0')); // c jumps to second place
+    assert_eq!(
+        (h.texts(), h.app.sel),
+        (["b", "c", "a"].map(String::from).to_vec(), 1)
+    );
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.texts(), ["b", "a", "c"]);
+    assert_eq!(h.app.sel, 2, "undo keeps the selection on c");
+    h.key(KeyCode::Char('s'));
+    let p = h.at(Target::Tab(1));
+    h.mouse(MouseEventKind::ScrollDown, p);
+    assert_eq!(
+        h.app.list, 0,
+        "the wheel does not switch list behind the menu"
+    );
+    h.key(KeyCode::Esc);
+}
+
+#[test]
+fn a_locked_list_refuses_dragging() {
+    let mut h = harness(&["b", "a"]);
+    pick_sort(&mut h, 4); // Keep sorted by Name
+    let from = h.at(Target::Handle(0));
+    let to = (from.0, from.1 + 1);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), to);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), to);
+    assert_eq!(h.texts(), ["a", "b"]);
+    assert!(h.screen().contains("kept sorted by Name"), "{}", h.screen());
+}
+
 #[test]
 fn deleting_a_parent_deletes_its_children_and_undo_restores_them() {
     let mut h = tree_harness(&["a:0", "b:1", "c:1", "d:0"]);
@@ -1602,6 +1719,7 @@ fn a_write_between_the_load_and_the_app_start_is_noticed() {
     Store::new(vec![List {
         name: "Inbox".into(),
         items: vec![todo("a")],
+        ..List::default()
     }])
     .save(&path)
     .unwrap();
@@ -1644,6 +1762,7 @@ fn a_busy_command_line_writer_never_makes_the_app_drop_a_toggle() {
     Store::new(vec![List {
         name: "Inbox".into(),
         items,
+        ..List::default()
     }])
     .save(&path)
     .unwrap();

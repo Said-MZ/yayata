@@ -4,6 +4,7 @@ mod buttons;
 mod confirm;
 mod help;
 mod list;
+mod sort;
 mod status;
 mod tabs;
 
@@ -129,6 +130,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     if app.show_help {
         help::draw(frame, app, area);
     }
+    sort::draw(frame, app, area);
     if let Some(cursor) = out.cursor {
         frame.set_cursor_position(cursor);
     }
