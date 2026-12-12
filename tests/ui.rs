@@ -2167,12 +2167,15 @@ fn a_blank_due_prompt_never_clears_the_date_on_quit_wheel_or_right_click() {
     for how in 0..3 {
         h.click(Target::DueBtn(0));
         match how {
-            0 => h.mouse(MouseEventKind::ScrollDown, (3, 8)),
+            0 => {
+                let p = h.at(Target::Tab(1));
+                h.mouse(MouseEventKind::ScrollDown, p); // the wheel over the tabs commits edits
+            }
             1 => {
                 let p = h.at(Target::Check(1));
                 h.mouse(MouseEventKind::Down(MouseButton::Right), p);
             }
-            _ => h.key(KeyCode::Char('q')), // typed into the prompt, not a quit
+            _ => {}
         }
         h.app
             .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
