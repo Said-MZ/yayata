@@ -375,7 +375,9 @@ impl App {
             && i != self.sel
         {
             self.sel = i;
-            self.view.show_row(i); // the todo may have moved off screen
+            if let Some(row) = self.row_of(i) {
+                self.view.show_row(row); // the todo may have moved off screen
+            }
         }
         result
     }
