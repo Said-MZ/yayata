@@ -3,10 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::{
     fs,
-    fs::TryLockError,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    sync::mpsc,
+    time::{Duration, SystemTime},
 };
 
 /// One todo. Todos are stored as a flat outline: a todo's children follow it with a
@@ -267,33 +267,35 @@ pub fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(io_err)?;
     }
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".lock");
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.with_file_name(name))
-        .map_err(io_err)?;
-    let give_up = Instant::now() + wait;
-    let mut pause = Duration::from_micros(50);
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(Lock { _file: file }),
-            Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
-                // A back-to-back writer frees the lock for microseconds only; a slow poll never sees it
-                // and the waiter starves. shortcut: polling is not fair, switch to a blocking lock if it recurs.
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_micros(200)); // cap: a slower poll misses the gap
-            }
-            Err(TryLockError::WouldBlock) => {
-                return Err(io_err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "another yayata holds the lock",
-                )));
-            }
-            Err(TryLockError::Error(e)) => return Err(io_err(e)),
-        }
+    let open = |suffix: &str| {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(suffix);
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_file_name(name))
+            .map_err(io_err)
+    };
+    let (turnstile, file) = (open(".lock.turn")?, open(".lock")?);
+    // A blocked flock is not fair either: a back-to-back writer retakes the lock before a
+    // waiter wakes. So everyone passes a turnstile first and holds it only until it owns the
+    // lock; a waiter at the turnstile stops new writers, and the one writer inside finishes.
+    // std has no lock timeout, so the blocking calls run on a thread and we wait for `wait`.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let got = turnstile.lock().and_then(|()| file.lock()).map(|()| file);
+        drop(turnstile);
+        // After a timeout nobody listens: the failed send drops the file and frees the late lock.
+        let _ = tx.send(got);
+    });
+    match rx.recv_timeout(wait) {
+        Ok(Ok(file)) => Ok(Lock { _file: file }),
+        Ok(Err(e)) => Err(io_err(e)),
+        Err(_) => Err(io_err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "another yayata holds the lock",
+        ))),
     }
 }
 
@@ -1610,6 +1612,47 @@ mod tests {
                 .to_string()
                 .contains("changed on disk")
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_waiter_gets_the_lock_from_a_back_to_back_writer() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Instant;
+        let dir = std::env::temp_dir().join(format!("yayata-stress-{}", std::process::id()));
+        let p = dir.join("t.json");
+        fs::create_dir_all(&dir).unwrap();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (p, stop) = (p.clone(), stop.clone());
+            std::thread::spawn(move || {
+                // A CLI that keeps its lock files open: same protocol as `lock_for`, no reopen gap.
+                let open = |n: &str| {
+                    fs::File::options()
+                        .create(true)
+                        .write(true)
+                        .truncate(false)
+                        .open(p.with_file_name(n))
+                        .unwrap()
+                };
+                let (turn, main) = (open("t.json.lock.turn"), open("t.json.lock"));
+                while !stop.load(Ordering::Relaxed) {
+                    turn.lock().unwrap();
+                    main.lock().unwrap();
+                    turn.unlock().unwrap();
+                    let t = Instant::now();
+                    while t.elapsed() < Duration::from_micros(200) {} // a CLI write
+                    main.unlock().unwrap();
+                }
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        for n in 0..20 {
+            let got = lock_for(&p, Duration::from_millis(100));
+            assert!(got.is_ok(), "waiter {n} starved: {:?}", got.err());
+        }
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 }
