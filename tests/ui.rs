@@ -1855,3 +1855,41 @@ fn due_prompt_opens_on_its_own_row_when_scrolled_and_survives_a_bad_click_and_ti
     small.type_str("tomorrow 9am");
     assert!(small.screen().contains("Due:"));
 }
+
+#[test]
+fn due_dates_show_dim_on_the_row_toggle_view_and_mark_overdue() {
+    let now = chrono::Utc::now().timestamp();
+    let mut h = harness(&["soon", "late", "late but done", "none"]);
+    {
+        let items = &mut h.app.store.lists[0].items;
+        items[0].due = Some(now + 3 * 86_400 + 600);
+        items[1].due = Some(now - 2 * 86_400);
+        items[2].due = Some(now - 2 * 86_400);
+        items[2].done = true;
+    }
+    h.draw();
+    let screen = h.screen();
+    let line = |name: &str| {
+        screen
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap()
+            .to_string()
+    };
+    assert!(line("soon").contains("3d") && !line("soon").contains('!'));
+    assert!(line("late ").contains("! 2d"), "overdue gets a red mark");
+    assert!(
+        !line("late but").contains('!'),
+        "done todos are never overdue"
+    );
+
+    h.key(KeyCode::Char('T'));
+    assert!(h.screen().contains("due dates: date"));
+    let year = chrono::Local::now().format("%b").to_string();
+    assert!(h.screen().contains(&year), "absolute view shows the month");
+    h.key(KeyCode::Char('T'));
+    assert!(h.screen().contains("3d"));
+
+    h.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
+    h.draw(); // too narrow for text and date: the date is dropped, nothing panics
+}

@@ -1,5 +1,8 @@
 //! Due dates: natural-language entry via `interim`. Stored as unix seconds.
-use chrono::{DateTime, Local, TimeZone};
+use chrono::{
+    DateTime, Local, TimeZone,
+    format::{Item, StrftimeItems},
+};
 use interim::{Dialect, parse_date_string};
 
 /// Parse a phrase such as "3d", "tomorrow 9am" or "fri 18:00" relative to `now`.
@@ -15,6 +18,36 @@ pub fn parse(input: &str, now: DateTime<Local>) -> Result<Option<i64>, String> {
     parse_date_string(input, now, Dialect::Us)
         .map(|at| Some(at.timestamp()))
         .map_err(|e| e.to_string())
+}
+
+/// The largest whole unit between `now` and `due`, e.g. "2mo", "3w", "3d", "5h", "12m",
+/// and whether `due` is already past. Past dates show how long ago.
+#[must_use]
+pub fn countdown(due: i64, now: i64) -> (String, bool) {
+    const UNITS: [(i64, &str); 4] = [
+        (30 * 86_400, "mo"),
+        (7 * 86_400, "w"),
+        (86_400, "d"),
+        (3600, "h"),
+    ];
+    let secs = due.saturating_sub(now).saturating_abs();
+    let (n, unit) = UNITS
+        .iter()
+        .find(|(size, _)| secs >= *size)
+        .map_or((secs / 60, "m"), |(size, unit)| (secs / size, unit));
+    (format!("{n}{unit}"), due < now)
+}
+
+/// A due date formatted with a strftime string, in local time.
+#[must_use]
+pub fn absolute(due: i64, format: &str) -> String {
+    local(due).map_or_else(String::new, |t| t.format(format).to_string())
+}
+
+/// Whether `format` is a valid strftime string (an invalid one would panic when formatted).
+#[must_use]
+pub fn valid_format(format: &str) -> bool {
+    !format.is_empty() && !StrftimeItems::new(format).any(|item| item == Item::Error)
 }
 
 /// A stored due date as local time; None when out of range.
@@ -39,6 +72,32 @@ mod tests {
         assert_eq!(want("3d"), at("2026-12-15 10:00"));
         assert_eq!(want("tomorrow 9am"), at("2026-12-13 09:00"));
         assert_eq!(want("fri 18:00"), at("2026-12-18 18:00"));
+    }
+
+    #[test]
+    fn countdown_shows_only_the_largest_unit() {
+        let now = 1_000_000;
+        let c = |secs: i64| countdown(now + secs, now);
+        assert_eq!(c(65 * 86_400), ("2mo".into(), false));
+        assert_eq!(c(25 * 86_400), ("3w".into(), false));
+        assert_eq!(c(3 * 86_400 + 5000), ("3d".into(), false));
+        assert_eq!(c(5 * 3600 + 59), ("5h".into(), false));
+        assert_eq!(c(12 * 60 + 30), ("12m".into(), false));
+        assert_eq!(c(10), ("0m".into(), false));
+        assert_eq!(
+            c(-2 * 86_400),
+            ("2d".into(), true),
+            "overdue shows how long ago"
+        );
+    }
+
+    #[test]
+    fn absolute_formats_and_bad_formats_are_caught() {
+        let t = at("2026-12-18 18:05").timestamp();
+        assert_eq!(absolute(t, "%b %d %H:%M"), "Dec 18 18:05");
+        assert!(valid_format("%b %d %H:%M"));
+        assert!(!valid_format("%Q"));
+        assert!(!valid_format(""));
     }
 
     #[test]
