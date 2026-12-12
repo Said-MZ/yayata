@@ -280,7 +280,9 @@ pub fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
         match file.try_lock() {
             Ok(()) => return Ok(Lock { _file: file }),
             Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
-                std::thread::sleep(Duration::from_millis(2)); // a busy writer frees the lock only briefly
+                // A back-to-back writer frees the lock for microseconds only; a slow poll never sees it
+                // and the waiter starves.
+                std::thread::sleep(Duration::from_micros(50));
             }
             Err(TryLockError::WouldBlock) => {
                 return Err(io_err(io::Error::new(
