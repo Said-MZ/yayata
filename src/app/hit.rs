@@ -34,6 +34,12 @@ pub enum Target {
     PrioPick(Option<u8>),
     AddRow,
     Btn(Button),
+    /// The Sort / lock pill in the list header.
+    SortBtn,
+    /// The open sort menu's popup (a click on it that misses a row keeps it open).
+    SortMenu,
+    /// A row of the open sort menu.
+    SortRow(usize),
     ConfirmDelete,
     ConfirmCancel,
 }

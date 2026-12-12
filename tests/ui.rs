@@ -5,7 +5,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
 };
 use yayata::{
-    app::{App, Button, EditKind, Pending, Target},
+    app::{App, Button, EditKind, Pending, SortRow, Target},
     config::Config,
     due::Preset,
     model::{List, Store, Todo},
@@ -1430,7 +1430,8 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
     h.key(KeyCode::Esc);
     pick_sort(&mut h, 1); // Sort once by Name
     assert_eq!(h.texts(), ["apple", "fig", "pear"]);
-    assert!(!h.screen().contains("locked: "), "sort once does not lock");
+    let lock = h.app.cfg.icons.lock.clone();
+    assert!(!h.screen().contains(&lock), "sort once does not lock");
     assert_eq!(h.app.sel, 2, "the selection stays on pear");
     h.key(KeyCode::Char('g'));
     h.key(KeyCode::Char('K')); // manual order works afterwards
@@ -1444,7 +1445,11 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
     assert_eq!(h.texts(), ["fig", "apple", "pear"]);
 
     pick_sort(&mut h, 5); // Keep sorted by Name
-    assert!(h.screen().contains("locked: Name"), "{}", h.screen());
+    assert!(
+        h.screen().contains(&format!("{lock} Name")),
+        "{}",
+        h.screen()
+    );
     assert_eq!(
         saved(&path).lists[0].sort,
         Some(yayata::model::SortKey::Name)
@@ -1473,11 +1478,11 @@ fn sort_menu_sorts_once_then_keeps_sorted_with_a_lock_indicator_and_hint() {
         h.key(KeyCode::Char('j'));
     }
     h.key(KeyCode::Enter); // Unlock
-    assert!(!h.screen().contains("locked: Name"), "{}", h.screen());
+    assert!(!h.screen().contains(&lock), "{}", h.screen());
     assert_eq!(saved(&path).lists[0].sort, None);
     h.key(KeyCode::Char('u'));
     assert!(
-        h.screen().contains("locked: Name"),
+        h.screen().contains(&format!("{lock} Name")),
         "undo brings the lock back"
     );
 }
@@ -2185,4 +2190,99 @@ fn a_blank_due_prompt_never_clears_the_date_on_quit_wheel_or_right_click() {
         h.app.list = 0; // the tab wheel switched lists
         h.draw();
     }
+}
+
+fn names(h: &H) -> Vec<String> {
+    h.texts()
+}
+
+#[test]
+fn the_sort_pill_opens_a_menu_whose_rows_are_clickable() {
+    let mut h = harness(&["pear", "apple", "fig"]);
+    let sort = format!(" {} Sort ", h.app.cfg.icons.sort);
+    let (rect, _) = *h
+        .app
+        .hits
+        .iter()
+        .find(|(_, t)| *t == Target::SortBtn)
+        .unwrap();
+    let cells: String = (rect.x..rect.right())
+        .map(|x| h.term.backend().buffer()[(x, rect.y)].symbol().to_string())
+        .collect();
+    assert_eq!(cells, sort, "the hit rect sits on the pill");
+    h.click(Target::SortBtn);
+    assert!(h.app.sort_menu.is_some());
+    h.click(Target::SortRow(1)); // Sort once by Name
+    assert!(h.app.sort_menu.is_none());
+    assert_eq!(names(&h), ["apple", "fig", "pear"]);
+    assert!(h.app.store.locked(0).is_none(), "once does not lock");
+    h.click(Target::SortBtn);
+    let keep_name = 4 + 1; // Keep sorted by Name: after the four "once" rows
+    h.click(Target::SortRow(keep_name));
+    assert!(h.app.store.locked(0).is_some());
+    let lock = h.app.cfg.icons.lock.clone();
+    assert!(
+        h.screen().contains(&format!("{lock} Name")),
+        "{}",
+        h.screen()
+    );
+    h.click(Target::SortBtn); // the lock pill opens the same menu, with Unlock last
+    let unlock = SortRow::all(true).len() - 1;
+    h.click(Target::SortRow(unlock));
+    assert!(h.app.store.locked(0).is_none());
+    assert!(!h.screen().contains(&lock), "{}", h.screen());
+}
+
+#[test]
+fn the_sort_menu_follows_the_pointer_and_closes_on_an_outside_click() {
+    let mut h = harness(&["b", "a"]);
+    h.click(Target::SortBtn);
+    let row = h.at(Target::SortRow(2));
+    h.mouse(MouseEventKind::Moved, row);
+    assert_eq!(
+        h.app.sort_menu,
+        Some(2),
+        "the highlight follows the pointer"
+    );
+    // a click inside the popup that misses every row keeps it open
+    let menu = h
+        .app
+        .hits
+        .iter()
+        .find(|(_, t)| *t == Target::SortMenu)
+        .unwrap()
+        .0;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (menu.x, menu.y));
+    assert_eq!(h.app.sort_menu, Some(2));
+    // outside closes without sorting
+    let outside = h.at(Target::Btn(Button::Help));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), outside);
+    assert!(h.app.sort_menu.is_none());
+    assert_eq!(names(&h), ["b", "a"]);
+    assert!(!h.app.show_help, "the click only closed the menu");
+}
+
+#[test]
+fn a_short_terminal_registers_only_the_menu_rows_that_fit() {
+    let mut h = harness(&["a"]);
+    h.term = Terminal::new(TestBackend::new(60, 9)).unwrap();
+    h.draw();
+    h.click(Target::SortBtn);
+    let rows = h
+        .app
+        .hits
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::SortRow(_)))
+        .count();
+    assert!(rows > 0 && rows < SortRow::all(false).len(), "{rows}");
+}
+
+#[test]
+fn the_sort_pill_stays_clickable_with_a_long_list_name_in_a_narrow_terminal() {
+    let mut h = harness(&["a"]);
+    h.app.store.rename_list(0, "a very long list name indeed");
+    h.term = Terminal::new(TestBackend::new(40, 12)).unwrap();
+    h.draw();
+    h.click(Target::SortBtn);
+    assert!(h.app.sort_menu.is_some());
 }

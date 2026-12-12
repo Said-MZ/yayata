@@ -97,7 +97,7 @@ impl App {
         }
     }
 
-    fn apply_sort(&mut self, row: SortRow) {
+    pub(super) fn apply_sort(&mut self, row: SortRow) {
         let list = self.list;
         let (changed, said) = match row {
             SortRow::Once(k) if self.store.locked(list).is_some() => (

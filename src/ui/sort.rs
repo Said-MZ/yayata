@@ -1,6 +1,6 @@
 //! The centered sort menu.
-use super::block;
-use crate::app::{App, SortRow};
+use super::{Out, block};
+use crate::app::{App, SortRow, Target};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -9,7 +9,7 @@ use ratatui::{
     widgets::{Clear, Paragraph},
 };
 
-pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
+pub fn draw(frame: &mut Frame, app: &App, area: Rect, out: &mut Out) {
     let Some(at) = app.sort_menu else { return };
     let theme = app.cfg.theme;
     let rows = SortRow::all(app.store.locked(app.list).is_some());
@@ -43,4 +43,14 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
         .title(" Sort (esc closes) ")
         .style(Style::new().bg(theme.bar).fg(theme.fg));
     frame.render_widget(Paragraph::new(lines).block(outer), popup);
+    out.hit(popup, Target::SortMenu);
+    // one target per row that is not cut off by a short terminal
+    let shown = usize::from(popup_h.saturating_sub(2));
+    for i in 0..rows.len().min(shown) {
+        let y = popup.y + 1 + u16::try_from(i).unwrap_or(0);
+        out.hit(
+            Rect::new(popup.x + 1, y, popup.width.saturating_sub(2), 1),
+            Target::SortRow(i),
+        );
+    }
 }

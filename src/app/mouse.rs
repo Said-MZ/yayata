@@ -1,5 +1,5 @@
 //! Mouse handling: click, double-click, drag-to-reorder (todos and tabs), wheel.
-use super::{App, DEAD_ZONE, Drag, EditKind, INDENT, TabDrag, Target};
+use super::{App, DEAD_ZONE, Drag, EditKind, INDENT, SortRow, TabDrag, Target};
 use crate::model::Undo;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::time::{Duration, Instant};
@@ -29,7 +29,12 @@ impl App {
             self.tab_drag = None;
         }
         match event.kind {
-            MouseEventKind::Moved => self.hover = target,
+            MouseEventKind::Moved => {
+                self.hover = target;
+                if let (Some(_), Some(Target::SortRow(i))) = (self.sort_menu, target) {
+                    self.sort_menu = Some(i); // the highlight follows the pointer
+                }
+            }
             // The wheel must not scroll the list behind the help overlay.
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                 if self.show_help || self.confirm.is_some() => {}
@@ -122,26 +127,47 @@ impl App {
         inside
     }
 
-    fn click(&mut self, target: Option<Target>, column: u16) {
-        if self.show_help {
-            self.show_help = false;
-            return;
-        }
-        if self.sort_menu.take().is_some() {
-            return; // any click closes the sort menu
+    /// A click while the sort menu or the priority picker is open. True when it was theirs.
+    fn click_in_menu(&mut self, target: Option<Target>, column: u16) -> bool {
+        if let Some(at) = self.sort_menu {
+            // the menu is modal: a row applies, a click inside it elsewhere does nothing,
+            // any click outside closes it
+            match target {
+                Some(Target::SortRow(i)) => {
+                    let rows = SortRow::all(self.store.locked(self.list).is_some());
+                    self.sort_menu = None;
+                    if let Some(&row) = rows.get(i) {
+                        self.apply_sort(row);
+                    }
+                }
+                Some(Target::SortMenu) => self.sort_menu = Some(at),
+                _ => self.sort_menu = None,
+            }
+            return true;
         }
         if self.prio_pick.is_some()
             && self
                 .prio_opened
                 .is_some_and(|(at, col)| col == column && at.elapsed() < DOUBLE_CLICK)
         {
-            return; // the second click of a double-click on the flag, not a choice or a close
+            return true; // the second click of a double-click on the flag, not a choice or a close
         }
         if let Some(i) = self.prio_pick.take() {
             // the picker is modal: a chip sets the priority, any other click closes it
             if let Some(Target::PrioPick(level)) = target {
                 self.set_priority_of(i, level);
             }
+            return true;
+        }
+        false
+    }
+
+    fn click(&mut self, target: Option<Target>, column: u16) {
+        if self.show_help {
+            self.show_help = false;
+            return;
+        }
+        if self.click_in_menu(target, column) {
             return;
         }
         if self.confirm.is_some() {
@@ -208,6 +234,7 @@ impl App {
                 self.sel = i;
                 self.start_edit(EditKind::Due(i));
             }
+            Target::SortBtn => self.sort_menu = Some(0),
             Target::Del(i) => {
                 self.ask_delete_todo(i);
             }
@@ -217,6 +244,8 @@ impl App {
             | Target::ConfirmCancel
             | Target::PrioPick(_)
             | Target::DuePrompt
+            | Target::SortMenu
+            | Target::SortRow(_)
             | Target::DuePreset(_) => {} // only exist while the prompt is open
         }
     }
