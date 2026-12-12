@@ -15,6 +15,22 @@ use ratatui::{
     widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 
+/// The Sort pill in the list header: a dim `Sort` button, or while the list is kept sorted the
+/// lock and the key it is kept by. Either opens the sort menu.
+fn sort_pill(app: &App) -> Span<'static> {
+    let (theme, icons) = (app.cfg.theme, &app.cfg.icons);
+    let (text, base) = match app.store.locked(app.list) {
+        Some(key) => (format!(" {} {} ", icons.lock, key.label()), theme.accent2),
+        None => (format!(" {} Sort ", icons.sort), theme.dim),
+    };
+    let style = if app.hover == Some(Target::SortBtn) || app.sort_menu.is_some() {
+        Style::new().fg(theme.accent).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(base)
+    };
+    Span::styled(text, style)
+}
+
 /// Screen area of the rows, inside the border and horizontal padding.
 pub fn rows_area(app: &App, area: Rect) -> Rect {
     let inner = block(app, false).inner(area);
@@ -36,17 +52,19 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
         Style::new().fg(theme.fg).add_modifier(Modifier::BOLD),
     );
     let progress = Span::styled(format!(" {done}/{total} done "), Style::new().fg(theme.dim));
-    // a kept-sorted list says so, since manual reordering is refused there
-    let lock = app.store.locked(app.list).map(|key| {
-        Span::styled(
-            format!(" locked: {} ", key.label()),
-            Style::new().fg(theme.accent2),
-        )
-    });
+    let pill = sort_pill(app);
     let outer = block(app, app.edit.is_some())
         .title(Line::from(title))
-        .title(Line::from(lock.into_iter().chain([progress]).collect::<Vec<_>>()).right_aligned());
+        .title(Line::from(vec![pill.clone(), progress.clone()]).right_aligned());
     frame.render_widget(outer, area);
+    // the right-aligned title ends one column before the corner
+    let pill_x = (area.right() - 1)
+        .saturating_sub(u16::try_from(progress.width() + pill.width()).unwrap_or(u16::MAX));
+    let title_end = area.x + 1 + width(&format!(" {name} "));
+    if pill_x > title_end {
+        let w = u16::try_from(pill.width()).unwrap_or(0);
+        out.hit(Rect::new(pill_x, area.y, w, 1), Target::SortBtn);
+    }
 
     let rows = view.rows;
     let shown = app.visible();

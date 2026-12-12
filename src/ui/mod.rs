@@ -134,7 +134,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     if app.show_help {
         help::draw(frame, app, area);
     }
-    sort::draw(frame, app, area);
+    sort::draw(frame, app, area, &mut out);
     if let Some(cursor) = out.cursor {
         frame.set_cursor_position(cursor);
     }
