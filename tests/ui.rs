@@ -2143,6 +2143,41 @@ fn presets_go_above_the_prompt_on_the_last_line() {
     let mut h = harness(&refs);
     h.key(KeyCode::Char('G'));
     h.key(KeyCode::Char('w'));
-    h.click(Target::DuePreset(Preset::Today)); // exists, whichever side it is drawn on
+    let prompt = h.at(Target::DuePrompt).1;
+    let chips = h.at(Target::DuePreset(Preset::Today)).1;
+    assert_eq!(
+        chips + 1,
+        prompt,
+        "no room below the last line: the chips go above"
+    );
+    // the gaps of the chip line are not the hidden todo's buttons
+    let gap = (h.at(Target::DuePreset(Preset::Clear)).0 + 20, chips);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), gap);
+    assert!(h.app.edit.is_some() && h.app.confirm.is_none());
+    h.click(Target::DuePreset(Preset::Today));
     assert!(due_of(&h, 29).is_some());
+}
+
+#[test]
+fn a_blank_due_prompt_never_clears_the_date_on_quit_wheel_or_right_click() {
+    let mut h = harness(&["a", "b"]);
+    let due = chrono::Utc::now().timestamp() + 3 * 86_400;
+    h.app.store.set_due(0, 0, Some(due));
+    h.draw();
+    for how in 0..3 {
+        h.click(Target::DueBtn(0));
+        match how {
+            0 => h.mouse(MouseEventKind::ScrollDown, (3, 8)),
+            1 => {
+                let p = h.at(Target::Check(1));
+                h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+            }
+            _ => h.key(KeyCode::Char('q')), // typed into the prompt, not a quit
+        }
+        h.app
+            .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(h.app.quit, "{how}");
+        h.app.quit = false;
+        assert_eq!(due_of(&h, 0), Some(due), "{how}");
+    }
 }

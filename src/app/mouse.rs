@@ -158,15 +158,7 @@ impl App {
         if target == Some(Target::DuePrompt) {
             return; // the prompt row is not "elsewhere", even where it has no text
         }
-        // Clicking anywhere else finishes an inline edit (like blur in a GUI). An untouched
-        // due prompt is dropped, not committed: blank would clear the todo's date.
-        if self
-            .edit
-            .as_ref()
-            .is_some_and(|e| matches!(e.kind, EditKind::Due(_)) && e.text().trim().is_empty())
-        {
-            self.edit = None;
-        }
+        // Clicking anywhere else finishes an inline edit (like blur in a GUI).
         self.commit_edit();
         let Some(target) = target else { return };
         let double = self.is_double_click(target);

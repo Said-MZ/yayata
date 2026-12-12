@@ -620,6 +620,12 @@ impl App {
 
     /// Apply and close the open edit. Returns its kind when it changed something.
     fn commit_edit(&mut self) -> Option<EditKind> {
+        self.commit_edit_as(false)
+    }
+
+    /// `clear_blank`: a blank due prompt clears the date (Enter). Without it a blank prompt is
+    /// just dropped (blur, quit, wheel), so opening the prompt and leaving never loses a date.
+    fn commit_edit_as(&mut self, clear_blank: bool) -> Option<EditKind> {
         let mut edit = self.edit.take()?;
         if !self.rebase_edit(&mut edit) {
             return None;
@@ -647,6 +653,7 @@ impl App {
                 .inspect(|&i| self.switch_list(i))
                 .is_some(),
             EditKind::RenameList(i) => self.store.rename_list(i, text),
+            EditKind::Due(_) if text.trim().is_empty() && !clear_blank => false,
             EditKind::Due(i) => {
                 if let Ok(due) = crate::due::parse(text, chrono::Local::now()) {
                     self.store.set_due(list, i, due)
@@ -751,7 +758,7 @@ impl App {
             self.flash("due date not understood, try \"3d\" or \"fri 18:00\"");
             return;
         }
-        if self.commit_edit() == Some(EditKind::NewTodo) {
+        if self.commit_edit_as(true) == Some(EditKind::NewTodo) {
             self.start_edit(EditKind::NewTodo);
         }
     }

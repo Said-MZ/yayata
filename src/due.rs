@@ -59,10 +59,10 @@ impl Preset {
         let (days, hour) = match self {
             Preset::Today => (0, 18),
             Preset::Tomorrow => (1, 9),
-            Preset::NextWeek => (i64::from(7 - today.weekday().num_days_from_monday()), 9),
+            Preset::NextWeek => (u64::from(7 - today.weekday().num_days_from_monday()), 9),
             Preset::Clear => return None,
         };
-        let at = (today + chrono::Days::new(days.unsigned_abs())).and_hms_opt(hour, 0, 0)?;
+        let at = (today + chrono::Days::new(days)).and_hms_opt(hour, 0, 0)?;
         let local = Local.from_local_datetime(&at);
         local.earliest().or(local.latest()).map(|t| t.timestamp())
     }

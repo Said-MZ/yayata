@@ -95,6 +95,7 @@ fn draw_presets(buf: &mut Buffer, app: &App, rows: Rect, prompt: Rect, text_x: u
         buf[(x, y)].reset();
     }
     buf.set_style(line, Style::new().bg(theme.hover).fg(theme.fg));
+    out.hit(line, Target::DuePrompt); // the covered todo's targets must not leak through
     let mut x = text_x.min(line.right());
     for preset in Preset::ALL {
         let label = format!(" {} ", preset.label());

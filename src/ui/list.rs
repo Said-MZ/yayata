@@ -239,7 +239,7 @@ impl Painter<'_> {
         let (app, theme) = (self.app, self.app.cfg.theme);
         let full_end = self.geom.text_end(todo.depth);
         let label = due_label(app, todo);
-        let icon = format!(" {} ", app.cfg.icons.due);
+        let icon = fit(&format!(" {} ", app.cfg.icons.due), usize::from(MAX_SLOT));
         let w = label
             .as_ref()
             .map_or_else(|| slot(&app.cfg.icons.due), |l| l.width);
@@ -389,7 +389,7 @@ impl Painter<'_> {
         self.out
             .hit(at(geom.check_x(depth), geom.check_w), Target::Check(idx));
         self.out.hit(
-            at(text_x, geom.text_end(depth).saturating_sub(text_x) + 1), // the due date is part of the text
+            at(text_x, geom.text_end(depth).saturating_sub(text_x) + 1), // the due button overrides its end
             Target::Text(idx),
         );
         if let Some(rect) = due_hit {
