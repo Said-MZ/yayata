@@ -114,7 +114,8 @@ impl App {
         let inside = matches!(
             (edit.kind, target),
             (EditKind::Todo(i), Target::Text(j)) if i == j
-        ) || matches!((edit.kind, target), (EditKind::NewTodo, Target::AddRow));
+        ) || matches!((edit.kind, target), (EditKind::NewTodo, Target::AddRow))
+            || matches!((edit.kind, target), (EditKind::Due(_), Target::DuePrompt));
         if inside {
             edit.set_cursor_at_column(first, usize::from(column.saturating_sub(text_x)));
         }
@@ -151,7 +152,21 @@ impl App {
         if self.place_edit_cursor(target, column) {
             return;
         }
-        // Clicking anywhere else finishes an inline edit (like blur in a GUI).
+        if let Some(Target::DuePreset(preset)) = target {
+            return self.pick_due_preset(preset);
+        }
+        if target == Some(Target::DuePrompt) {
+            return; // the prompt row is not "elsewhere", even where it has no text
+        }
+        // Clicking anywhere else finishes an inline edit (like blur in a GUI). An untouched
+        // due prompt is dropped, not committed: blank would clear the todo's date.
+        if self
+            .edit
+            .as_ref()
+            .is_some_and(|e| matches!(e.kind, EditKind::Due(_)) && e.text().trim().is_empty())
+        {
+            self.edit = None;
+        }
         self.commit_edit();
         let Some(target) = target else { return };
         let double = self.is_double_click(target);
@@ -197,12 +212,20 @@ impl App {
                 self.prio_pick = Some(i);
                 self.prio_opened = Some((Instant::now(), column));
             }
+            Target::DueBtn(i) => {
+                self.sel = i;
+                self.start_edit(EditKind::Due(i));
+            }
             Target::Del(i) => {
                 self.ask_delete_todo(i);
             }
             Target::AddRow => self.start_edit(EditKind::NewTodo),
             Target::Btn(button) => self.press(button),
-            Target::ConfirmDelete | Target::ConfirmCancel | Target::PrioPick(_) => {} // only exist while the prompt is open
+            Target::ConfirmDelete
+            | Target::ConfirmCancel
+            | Target::PrioPick(_)
+            | Target::DuePrompt
+            | Target::DuePreset(_) => {} // only exist while the prompt is open
         }
     }
 

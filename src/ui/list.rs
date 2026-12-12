@@ -224,30 +224,43 @@ impl Painter<'_> {
         }
     }
 
-    /// Draw the due date right-aligned before the icons, dim, with a red "!" when overdue.
-    /// Returns where the todo text must end. The date is dropped when the text would be left
-    /// with less than `DUE_MIN_TEXT` columns.
-    fn paint_due(&mut self, todo: &Todo, y: u16, bg: Color, text_x: u16) -> u16 {
-        let theme = self.app.cfg.theme;
-        let depth = todo.depth;
-        let full_end = self.geom.text_end(depth);
-        let Some(due) = due_label(self.app, todo) else {
-            return full_end;
-        };
-        if usize::from(full_end.saturating_sub(text_x)) < usize::from(due.width) + 1 + DUE_MIN_TEXT
-        {
-            return full_end;
+    /// Draw the due date right-aligned before the priority slot, dim, with a red "!" when
+    /// overdue; an unset date is a dim clock icon in its place. Registers the click target.
+    /// Returns where the todo text must end, and the click rect. It is dropped when the text would be left with
+    /// less than `DUE_MIN_TEXT` columns.
+    fn paint_due(
+        &mut self,
+        idx: usize,
+        todo: &Todo,
+        y: u16,
+        bg: Color,
+        text_x: u16,
+    ) -> (u16, Option<Rect>) {
+        let (app, theme) = (self.app, self.app.cfg.theme);
+        let full_end = self.geom.text_end(todo.depth);
+        let label = due_label(app, todo);
+        let icon = format!(" {} ", app.cfg.icons.due);
+        let w = label
+            .as_ref()
+            .map_or_else(|| slot(&app.cfg.icons.due), |l| l.width);
+        if usize::from(full_end.saturating_sub(text_x)) < usize::from(w) + 1 + DUE_MIN_TEXT {
+            return (full_end, None);
         }
-        let x = full_end - due.width;
-        let mut at = x;
-        if due.overdue {
-            self.buf
-                .set_string(x, y, "!", Style::new().bg(bg).fg(theme.danger));
-            at += 2;
+        let x = full_end - w;
+        let style = self.icon_style(bg, Target::DueBtn(idx), theme.dim, theme.accent);
+        match label {
+            Some(due) => {
+                let mut at = x;
+                if due.overdue {
+                    self.buf
+                        .set_string(x, y, "!", Style::new().bg(bg).fg(theme.danger));
+                    at += 2;
+                }
+                self.buf.set_string(at, y, &due.text, style);
+            }
+            None => self.buf.set_string(x, y, icon, style),
         }
-        self.buf
-            .set_string(at, y, &due.text, Style::new().bg(bg).fg(theme.dim));
-        x - 1
+        (x - 1, Some(Rect::new(x, y, full_end - x, 1)))
     }
 
     /// The priority chip "P1" in its level's color, or the dim flag while unset.
@@ -307,7 +320,7 @@ impl Painter<'_> {
             .set_string(geom.check_x(depth), y, format!(" {check} "), check_style);
 
         let text_x = geom.text_x(depth);
-        let text_end = self.paint_due(todo, y, bg, text_x);
+        let (text_end, due_hit) = self.paint_due(idx, todo, y, bg, text_x);
         let text_width = usize::from(text_end.saturating_sub(text_x)).max(1);
         if let Some(edit) = app.edit.as_ref().filter(|e| e.kind == EditKind::Todo(idx)) {
             let window = edit.window(text_width);
@@ -356,10 +369,20 @@ impl Painter<'_> {
             delete_style,
         );
 
+        self.register_hits(idx, y, due_hit);
+        self.drag_cues(idx, y);
+    }
+
+    /// The row's click targets. Later entries win, so the narrow ones follow the wide `Text`.
+    fn register_hits(&mut self, idx: usize, y: u16, due_hit: Option<Rect>) {
+        let geom = self.geom;
+        let todo = &self.app.store.lists[self.app.list];
+        let depth = todo.items[idx].depth;
+        let text_x = geom.text_x(depth);
         let at = |x, w| Rect::new(x, y, w, 1);
         self.out
             .hit(at(geom.handle_x(), geom.handle_w), Target::Handle(idx));
-        if has_children {
+        if todo.has_children(idx) {
             self.out
                 .hit(at(geom.fold_x(depth), FOLD_W), Target::Fold(idx));
         }
@@ -369,6 +392,9 @@ impl Painter<'_> {
             at(text_x, geom.text_end(depth).saturating_sub(text_x) + 1), // the due date is part of the text
             Target::Text(idx),
         );
+        if let Some(rect) = due_hit {
+            self.out.hit(rect, Target::DueBtn(idx));
+        }
         if geom.show_prio(depth) {
             self.out
                 .hit(at(geom.prio_x(), geom.prio_w), Target::PrioBtn(idx));
@@ -377,7 +403,6 @@ impl Painter<'_> {
             .hit(at(geom.edit_x(), geom.edit_w), Target::EditBtn(idx));
         self.out
             .hit(at(geom.delete_x(), geom.delete_w), Target::Del(idx));
-        self.drag_cues(idx, y);
     }
 
     /// While a todo is dragged: the todo itself is lifted (solid accent row) and the todo it

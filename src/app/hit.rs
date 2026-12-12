@@ -23,7 +23,13 @@ pub enum Target {
     EditBtn(usize),
     /// The priority chip (or the dim flag when unset) of a row.
     PrioBtn(usize),
+    /// The due date (or the dim clock when unset) of a row.
+    DueBtn(usize),
     Del(usize),
+    /// The open due prompt's row; a click in it keeps the prompt open.
+    DuePrompt,
+    /// A preset chip under the open due prompt.
+    DuePreset(crate::due::Preset),
     /// A choice in the open priority picker: `None` clears the priority.
     PrioPick(Option<u8>),
     AddRow,
@@ -43,6 +49,7 @@ impl Target {
             | Target::Text(i)
             | Target::EditBtn(i)
             | Target::PrioBtn(i)
+            | Target::DueBtn(i)
             | Target::Del(i) => Some(i),
             _ => None,
         }

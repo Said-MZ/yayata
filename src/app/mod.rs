@@ -717,6 +717,30 @@ impl App {
         }
     }
 
+    /// A preset chip of the due prompt: set (or clear) the date of the todo it is open for.
+    fn pick_due_preset(&mut self, preset: crate::due::Preset) {
+        let Some(mut edit) = self.edit.take() else {
+            return;
+        };
+        if !self.rebase_edit(&mut edit) {
+            return;
+        }
+        let EditKind::Due(i) = edit.kind else {
+            return;
+        };
+        let (list, now) = (self.list, chrono::Local::now());
+        let due = preset.at(now);
+        if due.is_none() && preset != crate::due::Preset::Clear {
+            return self.flash("could not set that due date");
+        }
+        self.sel = i;
+        self.tracked(|s| s.set_due(list, i, due));
+        self.flash(match due.and_then(crate::due::local) {
+            Some(t) => format!("due: {}", t.format("%a %b %d %H:%M")),
+            None => "due date cleared".to_string(),
+        });
+    }
+
     /// Enter: commit, and after a new todo reopen the box for fast entry.
     fn submit_edit(&mut self) {
         // an unreadable due date keeps the prompt open so it can be corrected
