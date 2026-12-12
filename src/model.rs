@@ -276,11 +276,15 @@ pub fn lock_for(path: &Path, wait: Duration) -> Result<Lock, StoreError> {
         .open(path.with_file_name(name))
         .map_err(io_err)?;
     let give_up = Instant::now() + wait;
+    let mut pause = Duration::from_micros(50);
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(Lock { _file: file }),
             Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
-                std::thread::sleep(Duration::from_millis(2)); // a busy writer frees the lock only briefly
+                // A back-to-back writer frees the lock for microseconds only; a slow poll never sees it
+                // and the waiter starves. shortcut: polling is not fair, switch to a blocking lock if it recurs.
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_micros(200)); // cap: a slower poll misses the gap
             }
             Err(TryLockError::WouldBlock) => {
                 return Err(io_err(io::Error::new(
