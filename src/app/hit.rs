@@ -23,6 +23,11 @@ pub enum Target {
     EditBtn(usize),
     /// The priority chip (or the dim flag when unset) of a row.
     PrioBtn(usize),
+    /// The `⋯` button that opens a row's menu.
+    MoreBtn(usize),
+    /// The open row menu's popup, and one of its lines.
+    MenuPopup,
+    MenuItem(usize),
     /// The due date (or the dim clock when unset) of a row.
     DueBtn(usize),
     Del(usize),
@@ -57,6 +62,7 @@ impl Target {
             | Target::Text(i)
             | Target::EditBtn(i)
             | Target::PrioBtn(i)
+            | Target::MoreBtn(i)
             | Target::DueBtn(i)
             | Target::Del(i) => Some(i),
             _ => None,

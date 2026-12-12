@@ -2,10 +2,12 @@
 mod edit;
 mod hit;
 mod keys;
+mod menu;
 mod mouse;
 
 pub use edit::{Edit, EditKind, Window};
 pub use hit::{Button, HitMap, Target};
+pub use menu::MenuEntry;
 
 use crate::{
     config::{Config, DueView, THEMES},
@@ -57,6 +59,16 @@ impl SortRow {
             SortRow::Unlock => "Unlock (manual order)".into(),
         }
     }
+}
+
+/// An open row menu: which todo, the highlighted line, and where the pointer was.
+#[derive(Clone, Debug)]
+pub struct RowMenu {
+    pub todo: usize,
+    pub at: usize,
+    /// Showing the lists to move the todo to.
+    pub lists: bool,
+    pub pos: (u16, u16),
 }
 
 /// What an open delete prompt is about, by identity, to survive a reload.
@@ -287,6 +299,10 @@ pub struct App {
     prio_opened: Option<(Instant, u16)>,
     /// The open sort menu and its highlighted row.
     pub sort_menu: Option<usize>,
+    /// The open row menu.
+    pub row_menu: Option<RowMenu>,
+    /// Where the pointer last was (column, row), for placing popups.
+    pointer: (u16, u16),
     pub quit: bool,
     pub msg: Option<Flash>,
     drag: Option<Drag>,
@@ -317,6 +333,8 @@ impl App {
             prio_pick: None,
             prio_opened: None,
             sort_menu: None,
+            row_menu: None,
+            pointer: (0, 0),
             quit: false,
             msg: None,
             drag: None,
@@ -345,6 +363,7 @@ impl App {
         self.sync_external();
         if matches!(event, Event::Paste(_)) {
             self.prio_pick = None;
+            self.row_menu = None;
         }
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
@@ -457,6 +476,7 @@ impl App {
         let anchor = self.anchor();
         self.sort_menu = None; // its rows and list may not exist any more
         self.prio_pick = None;
+        self.row_menu = None;
         let dropped = self.saver.is_dirty(&self.store);
         self.store = store;
         self.saver.saved_rev = self.store.rev();

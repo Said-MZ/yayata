@@ -20,6 +20,8 @@ impl App {
             self.edit_key(key);
         } else if self.show_help {
             self.show_help = false;
+        } else if self.row_menu.is_some() {
+            self.row_menu_key(key);
         } else if self.sort_menu.is_some() {
             self.sort_menu_key(key);
         } else if self.prio_pick.is_some() {
@@ -134,7 +136,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, action: Action) {
+    pub(super) fn run(&mut self, action: Action) {
         let rows = self.visible();
         let at = rows.iter().position(|&i| i == self.sel).unwrap_or(0);
         let row = |r: Option<&usize>| r.copied().unwrap_or(self.sel);

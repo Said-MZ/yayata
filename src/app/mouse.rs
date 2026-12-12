@@ -16,12 +16,14 @@ enum Wheel {
 impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         self.next_event();
+        self.pointer = (event.column, event.row);
         let target = self.hits.at(event.column, event.row);
         if matches!(
             event.kind,
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
         ) {
             self.prio_pick = None; // the picker sits on a row that is about to move
+            self.row_menu = None;
         }
         if matches!(event.kind, MouseEventKind::Down(_)) {
             // a new press starts afresh: a drag left over from a lost release must not survive it
@@ -33,6 +35,9 @@ impl App {
                 self.hover = target;
                 if let (Some(_), Some(Target::SortRow(i))) = (self.sort_menu, target) {
                     self.sort_menu = Some(i); // the highlight follows the pointer
+                }
+                if let (Some(menu), Some(Target::MenuItem(i))) = (self.row_menu.as_mut(), target) {
+                    menu.at = i;
                 }
             }
             // The wheel must not scroll the list behind the help overlay.
@@ -76,7 +81,10 @@ impl App {
     }
 
     fn right_click(&mut self, target: Option<Target>) {
-        if self.sort_menu.take().is_some() || self.prio_pick.take().is_some() {
+        if self.sort_menu.take().is_some()
+            || self.prio_pick.take().is_some()
+            || self.row_menu.take().is_some()
+        {
             return;
         }
         if self.show_help {
@@ -93,7 +101,7 @@ impl App {
                 // naming a new list switched to it, but the click was on the old list's row
                 (self.list, self.sel, self.view.offset) = (list, sel, offset);
             }
-            self.ask_delete_todo(i);
+            self.open_row_menu(i);
         }
     }
 
@@ -129,6 +137,19 @@ impl App {
 
     /// A click while the sort menu or the priority picker is open. True when it was theirs.
     fn click_in_menu(&mut self, target: Option<Target>, column: u16) -> bool {
+        if self.row_menu.is_some() {
+            // modal: a line does its action, the popup itself keeps the menu, outside closes it
+            match target {
+                Some(Target::MenuItem(i)) => {
+                    if let Some(&entry) = self.menu_entries().get(i) {
+                        self.pick_menu(entry);
+                    }
+                }
+                Some(Target::MenuPopup) => {}
+                _ => self.row_menu = None,
+            }
+            return true;
+        }
         if let Some(at) = self.sort_menu {
             // the menu is modal: a row applies, a click inside it elsewhere does nothing,
             // any click outside closes it
@@ -235,6 +256,7 @@ impl App {
                 self.start_edit(EditKind::Due(i));
             }
             Target::SortBtn => self.sort_menu = Some(0),
+            Target::MoreBtn(i) => self.open_row_menu(i),
             Target::DueViewBtn => self.toggle_due_view(),
             Target::Del(i) => {
                 self.ask_delete_todo(i);
@@ -246,6 +268,8 @@ impl App {
             | Target::PrioPick(_)
             | Target::DuePrompt
             | Target::SortMenu
+            | Target::MenuPopup
+            | Target::MenuItem(_)
             | Target::SortRow(_)
             | Target::DuePreset(_) => {} // only exist while the prompt is open
         }
