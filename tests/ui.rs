@@ -2551,3 +2551,39 @@ fn cancelling_after_the_menu_keeps_the_selection_and_a_paste_or_narrow_row_is_sa
     h.click(Target::MoreBtn(0));
     assert!(h.screen().contains("Indent"), "{}", h.screen());
 }
+
+#[test]
+fn help_lists_the_new_mouse_controls_first_and_the_footer_names_the_icons() {
+    let mut h = harness(&["a"]);
+    h.term = Terminal::new(TestBackend::new(110, 40)).unwrap();
+    h.draw();
+    for text in [
+        "pick the priority",
+        "set the due date",
+        "row menu",
+        "sort menu",
+    ] {
+        assert!(!h.screen().contains(text), "{text} only in help");
+    }
+    h.click(Target::Btn(Button::Help));
+    let screen = h.screen();
+    for text in [
+        "pick the priority",
+        "set the due date",
+        "row menu",
+        "sort menu",
+    ] {
+        assert!(screen.contains(text), "{text}\n{screen}");
+    }
+    assert!(
+        screen.find("pick the priority") < screen.find("move down"),
+        "the mouse section comes before the keys"
+    );
+    h.key(KeyCode::Esc);
+    let icons = &h.app.cfg.icons;
+    assert!(
+        h.screen().contains(&format!("{} priority", icons.priority)),
+        "{}",
+        h.screen()
+    );
+}

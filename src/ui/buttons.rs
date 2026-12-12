@@ -46,8 +46,8 @@ pub fn draw(buf: &mut Buffer, app: &App, area: Rect, out: &mut Out) {
 fn draw_hint(buf: &mut Buffer, app: &App, area: Rect, buttons_end: u16) {
     let icons = &app.cfg.icons;
     let hint = format!(
-        "click {} toggle · double-click edit · drag {} reorder",
-        icons.unchecked, icons.handle
+        "click {} toggle · {} priority · {} due · {} menu · drag {} reorder",
+        icons.unchecked, icons.priority, icons.due, icons.more, icons.handle
     );
     let room = area.right().saturating_sub(buttons_end + 1);
     if room > 20 {

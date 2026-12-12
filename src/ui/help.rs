@@ -9,18 +9,24 @@ use ratatui::{
     widgets::{Clear, Paragraph},
 };
 
-const MOUSE_HELP: [(&str, &str); 8] = [
+const MOUSE_HELP: [(&str, &str); 14] = [
     ("click checkbox", "toggle"),
     ("double-click text", "edit"),
-    ("drag handle/text", "reorder, drag sideways to nest"),
+    ("click flag / P1", "pick the priority"),
+    ("click clock / date", "set the due date, with presets"),
+    ("click Sort / lock", "sort menu (click a row)"),
+    ("click countdown/date", "switch the due display"),
+    (
+        "click \u{22ef} / right-click",
+        "row menu: indent, move, delete",
+    ),
+    ("drag handle/text", "reorder, sideways nests"),
     ("click chevron", "fold / unfold"),
     ("drag tab", "reorder lists"),
     ("right-click tab", "delete list (asks first)"),
-    (
-        "right-click todo",
-        "row menu: indent, move, priority, due, delete",
-    ),
     ("wheel", "scroll / switch list"),
+    ("click the cross", "delete todo (asks first)"),
+    ("click pencil", "edit"),
 ];
 
 pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
@@ -29,28 +35,28 @@ pub fn draw(frame: &mut Frame, app: &App, area: Rect) {
     let mouse_style = Style::new().fg(theme.accent2).add_modifier(Modifier::BOLD);
     let row = |label: String, style: Style, description: &'static str| {
         Line::from(vec![
-            Span::styled(format!(" {label:<18}"), style),
+            Span::styled(format!(" {label:<22}"), style),
             Span::raw(description),
         ])
     };
 
-    let mut lines: Vec<Line> = Action::ALL
-        .into_iter()
-        .map(|action| {
-            let keys: Vec<&str> = app
-                .cfg
-                .keys
-                .bindings(action)
-                .iter()
-                .map(|b| b.text.as_str())
-                .collect();
-            row(keys.join(" "), key_style, action.description())
-        })
-        .collect();
+    // the mouse comes first: it is the main way to use the app, and a short terminal cuts the end
+    let mut lines: Vec<Line> = MOUSE_HELP
+        .map(|(gesture, what)| row(gesture.to_string(), mouse_style, what))
+        .into();
     lines.push(Line::raw(""));
-    lines.extend(MOUSE_HELP.map(|(gesture, what)| row(gesture.to_string(), mouse_style, what)));
+    lines.extend(Action::ALL.into_iter().map(|action| {
+        let keys: Vec<&str> = app
+            .cfg
+            .keys
+            .bindings(action)
+            .iter()
+            .map(|b| b.text.as_str())
+            .collect();
+        row(keys.join(" "), key_style, action.description())
+    }));
 
-    let popup_w = 46.min(area.width);
+    let popup_w = 56.min(area.width);
     let popup_h = u16::try_from(lines.len() + 2)
         .unwrap_or(u16::MAX)
         .min(area.height);
