@@ -17,8 +17,11 @@ impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         self.next_event();
         let target = self.hits.at(event.column, event.row);
-        if event.kind != MouseEventKind::Moved {
-            self.setting_priority = false; // a click or wheel moves on: `p` no longer waits
+        if matches!(
+            event.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            self.prio_pick = None; // the picker sits on a row that is about to move
         }
         if matches!(event.kind, MouseEventKind::Down(_)) {
             // a new press starts afresh: a drag left over from a lost release must not survive it
@@ -68,7 +71,7 @@ impl App {
     }
 
     fn right_click(&mut self, target: Option<Target>) {
-        if self.sort_menu.take().is_some() {
+        if self.sort_menu.take().is_some() || self.prio_pick.take().is_some() {
             return;
         }
         if self.show_help {
@@ -126,6 +129,13 @@ impl App {
         if self.sort_menu.take().is_some() {
             return; // any click closes the sort menu
         }
+        if let Some(i) = self.prio_pick.take() {
+            // the picker is modal: a chip sets the priority, any other click closes it
+            if let Some(Target::PrioPick(level)) = target {
+                self.set_priority_of(i, level);
+            }
+            return;
+        }
         if self.confirm.is_some() {
             // the prompt is modal: only its Delete button deletes, any other click cancels
             self.answer(target == Some(Target::ConfirmDelete));
@@ -175,12 +185,16 @@ impl App {
                 self.sel = i;
                 self.start_edit(EditKind::Todo(i));
             }
+            Target::PrioBtn(i) => {
+                self.sel = i;
+                self.prio_pick = Some(i);
+            }
             Target::Del(i) => {
                 self.ask_delete_todo(i);
             }
             Target::AddRow => self.start_edit(EditKind::NewTodo),
             Target::Btn(button) => self.press(button),
-            Target::ConfirmDelete | Target::ConfirmCancel => {} // only exist while the prompt is open
+            Target::ConfirmDelete | Target::ConfirmCancel | Target::PrioPick(_) => {} // only exist while the prompt is open
         }
     }
 

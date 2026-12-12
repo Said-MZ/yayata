@@ -21,7 +21,11 @@ pub enum Target {
     Check(usize),
     Text(usize),
     EditBtn(usize),
+    /// The priority chip (or the dim flag when unset) of a row.
+    PrioBtn(usize),
     Del(usize),
+    /// A choice in the open priority picker: `None` clears the priority.
+    PrioPick(Option<u8>),
     AddRow,
     Btn(Button),
     ConfirmDelete,
@@ -38,6 +42,7 @@ impl Target {
             | Target::Check(i)
             | Target::Text(i)
             | Target::EditBtn(i)
+            | Target::PrioBtn(i)
             | Target::Del(i) => Some(i),
             _ => None,
         }

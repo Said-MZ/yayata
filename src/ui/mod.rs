@@ -5,6 +5,7 @@ mod confirm;
 mod due_prompt;
 mod help;
 mod list;
+mod prio_picker;
 mod sort;
 mod status;
 mod tabs;
@@ -125,6 +126,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     list::draw(frame, app, &view, list_area, &mut out);
     confirm::draw(frame.buffer_mut(), app, &view, tabs_area, &mut out);
     due_prompt::draw(frame.buffer_mut(), app, &view, &mut out);
+    prio_picker::draw(frame.buffer_mut(), app, &view, &mut out);
     status::draw(frame.buffer_mut(), app, status_area);
     if footer == 1 {
         buttons::draw(frame.buffer_mut(), app, buttons_area, &mut out);

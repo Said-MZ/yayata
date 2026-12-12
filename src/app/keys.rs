@@ -22,7 +22,7 @@ impl App {
             self.show_help = false;
         } else if self.sort_menu.is_some() {
             self.sort_menu_key(key);
-        } else if self.setting_priority {
+        } else if self.prio_pick.is_some() {
             self.priority_key(key);
         } else if let Some(action) = self.cfg.keys.action_for(&key) {
             self.run(action);
@@ -44,22 +44,38 @@ impl App {
         }
     }
 
-    /// `p` was pressed: a digit 0-7 sets the selected todo's priority, any other key cancels.
+    /// The priority picker is modal: a digit 0-7 sets the priority, `-` or `n` clears
+    /// it, and any other key closes it.
     fn priority_key(&mut self, key: KeyEvent) {
-        self.setting_priority = false;
+        let Some(i) = self.prio_pick.take() else {
+            return;
+        };
         self.msg = None;
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let level = match key.code {
             KeyCode::Char('c') if !plain => return self.quit_now(),
-            KeyCode::Char(c) if plain => c.to_digit(10).and_then(|d| u8::try_from(d).ok()),
+            KeyCode::Char(c) if plain => match c {
+                '-' | 'n' => Some(None),
+                _ => c
+                    .to_digit(10)
+                    .and_then(|d| u8::try_from(d).ok())
+                    .filter(|&l| l <= MAX_PRIORITY)
+                    .map(Some),
+            },
             _ => None,
         };
-        if let Some(level) = level.filter(|&l| l <= MAX_PRIORITY) {
-            let (list, sel) = (self.list, self.sel);
-            self.tracked(|s| s.set_priority(list, sel, Some(level)));
+        if let Some(level) = level {
+            self.set_priority_of(i, level);
         }
+    }
+
+    /// Set (or clear) todo `i`'s priority as one undo step, keeping the selection on it.
+    pub(super) fn set_priority_of(&mut self, i: usize, level: Option<u8>) {
+        let list = self.list;
+        self.sel = i;
+        self.tracked(|s| s.set_priority(list, i, level));
     }
 
     /// The sort menu is modal: j/k or arrows move, enter picks, esc or s closes.
@@ -150,8 +166,9 @@ impl App {
             }
             Action::Fold => self.fold_sel(),
             Action::Priority => {
-                self.setting_priority = true;
-                self.flash("priority: press 0-7 (0 is highest), anything else cancels");
+                if self.store.item(list, sel).is_some() {
+                    self.prio_pick = Some(sel);
+                }
             }
             Action::ClearPriority => {
                 self.tracked(|s| s.set_priority(list, sel, None));

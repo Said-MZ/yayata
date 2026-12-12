@@ -49,6 +49,37 @@ pub struct Theme {
     pub danger: Color,
     pub success: Color,
     pub bar: Color,
+    /// Text color of the priority chip, P0 (index 0) to P7. Optional in theme files (`p0`..`p7`).
+    pub priority: [Color; 8],
+}
+
+/// Theme-file and `[colors]` names of the priority colors.
+const PRIORITY_KEYS: [&str; 8] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+
+/// Urgent to calm: red, orange-red, orange, yellow, green, blue. Two sets, so the chip reads on
+/// both kinds of background. P6 and P7 use the theme's dim color.
+const PRIORITY_ON_DARK: [u32; 6] = [
+    0xf4_525c, 0xf2_733f, 0xf0_983a, 0xe6_c84a, 0x7b_c86c, 0x5a_a9f0,
+];
+const PRIORITY_ON_LIGHT: [u32; 6] = [
+    0xc9_252d, 0xc4_491a, 0xa8_5f00, 0x7a_6600, 0x2f_7a2b, 0x1f_64b8,
+];
+
+/// Light backgrounds need darker chip text.
+fn is_light(bg: Color) -> bool {
+    let Color::Rgb(r, g, b) = bg else {
+        return false;
+    };
+    (299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000 > 140
+}
+
+fn default_priority(bg: Color, dim: Color) -> [Color; 8] {
+    let set = if is_light(bg) {
+        PRIORITY_ON_LIGHT
+    } else {
+        PRIORITY_ON_DARK
+    };
+    std::array::from_fn(|level| set.get(level).map_or(dim, |&hex| rgb(hex)))
 }
 
 const fn rgb(hex: u32) -> Color {
@@ -123,7 +154,8 @@ impl Theme {
                 value,
             })
         };
-        let theme = Theme {
+        let mut theme = Theme {
+            priority: [Color::Reset; 8],
             bg: color("bg")?,
             fg: color("fg")?,
             dim: color("dim")?,
@@ -137,6 +169,14 @@ impl Theme {
             success: color("success")?,
             bar: color("bar")?,
         };
+        theme.priority = default_priority(theme.bg, theme.dim);
+        for (level, key) in PRIORITY_KEYS.into_iter().enumerate() {
+            match color(key) {
+                Ok(set) => theme.priority[level] = set,
+                Err(ThemeError::MissingKey { .. }) => {} // optional: the default stays
+                Err(e) => return Err(e),
+            }
+        }
         match table.into_keys().min() {
             Some(key) => Err(ThemeError::UnknownKey {
                 file: file.into(),
@@ -161,7 +201,12 @@ impl Theme {
             "danger" => &mut self.danger,
             "success" => &mut self.success,
             "bar" => &mut self.bar,
-            _ => return false,
+            _ => {
+                let Some(level) = PRIORITY_KEYS.iter().position(|&k| k == name) else {
+                    return false;
+                };
+                &mut self.priority[level]
+            }
         };
         *slot = color;
         true
@@ -308,6 +353,51 @@ mod tests {
         }
         assert_eq!((theme.bg, theme.bar, theme.danger), (red, red, red));
         assert!(!theme.set("nope", red));
+    }
+
+    #[test]
+    fn priority_colors_read_on_dark_and_light_backgrounds_and_ramp_calm() {
+        let light = Color::Rgb(0xfd, 0xf6, 0xe3);
+        let mut backgrounds: Vec<Color> = THEMES
+            .iter()
+            .map(|n| Theme::builtin(n).unwrap().bg)
+            .collect();
+        backgrounds.extend([light, Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0)]);
+        for bg in backgrounds {
+            let p = default_priority(bg, Color::Rgb(0x80, 0x80, 0x80));
+            for (level, color) in p[..6].iter().enumerate() {
+                assert!(contrast(*color, bg) >= MIN_CONTRAST, "P{level} on {bg:?}");
+            }
+            assert_eq!(
+                (p[6], p[7]),
+                (Color::Rgb(0x80, 0x80, 0x80), p[6]),
+                "P6, P7 are dim"
+            );
+            assert!(
+                p[..6]
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| p[..i].iter().all(|b| a != b))
+            );
+        }
+        let theme = Theme::builtin("nord").unwrap();
+        assert_eq!(theme.priority[6], theme.dim);
+        assert!(is_light(light) && !is_light(theme.bg));
+    }
+
+    #[test]
+    fn theme_files_and_colors_may_override_priority_colors() {
+        let red = Color::Rgb(255, 0, 0);
+        let text = format!("{}p0 = \"#ff0000\"\n", theme_text("", "#010203"));
+        let theme = Theme::parse("a.toml", &text).unwrap();
+        assert_eq!(theme.priority[0], red);
+        assert_ne!(theme.priority[1], red, "the others keep their defaults");
+        let bad = format!("{}p3 = \"red\"\n", theme_text("", "#010203"));
+        let err = Theme::parse("a.toml", &bad).unwrap_err();
+        assert_eq!(err.to_string(), "a.toml: key 'p3': 'red' is not #rrggbb");
+        let mut theme = Theme::default();
+        assert!(theme.set("p7", red) && theme.set("p0", red));
+        assert_eq!((theme.priority[0], theme.priority[7]), (red, red));
     }
 
     #[test]

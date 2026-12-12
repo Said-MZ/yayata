@@ -1368,13 +1368,13 @@ fn indent_outdent_and_sibling_moves_by_key_are_saved() {
 }
 
 #[test]
-fn p_then_a_digit_sets_the_priority_tag_and_capital_p_clears_it() {
+fn p_then_a_digit_sets_the_priority_chip_and_capital_p_clears_it() {
     let path = tmp("prio").join("t.json");
     let mut h = harness_saving(&["a", "b"], path.clone());
     assert!(!h.screen().contains(" P0"), "{}", h.screen());
     h.key(KeyCode::Char('p'));
     h.key(KeyCode::Char('3'));
-    assert!(h.screen().contains("a P3"), "{}", h.screen());
+    assert!(h.screen().contains(" P3 "), "{}", h.screen());
     assert_eq!(saved(&path).lists[0].items[0].priority, Some(3));
     h.key(KeyCode::Char('p'));
     h.key(KeyCode::Esc); // cancels
@@ -1403,7 +1403,7 @@ fn p_then_a_digit_sets_the_priority_tag_and_capital_p_clears_it() {
         .on_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT));
     h.draw();
     assert_eq!(saved(&path).lists[0].items[0].priority, None);
-    assert!(!h.screen().contains("a P"), "{}", h.screen());
+    assert!(!h.screen().contains(" P3 "), "{}", h.screen());
     h.key(KeyCode::Char('u'));
     assert_eq!(
         saved(&path).lists[0].items[0].priority,
@@ -1908,4 +1908,104 @@ fn due_dates_show_dim_on_the_row_toggle_view_and_mark_overdue() {
     h.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
     h.draw(); // too narrow for text and date: the date is dropped, nothing panics
     assert!(!h.screen().contains("3d"), "the date yields to the text");
+}
+
+fn priority_of(h: &H, i: usize) -> Option<u8> {
+    h.app.store.lists[h.app.list].items[i].priority
+}
+
+fn fg_at(h: &H, (x, y): (u16, u16)) -> ratatui::style::Color {
+    h.term.backend().buffer()[(x, y)].fg
+}
+
+#[test]
+fn clicking_the_flag_opens_the_picker_and_a_chip_sets_one_undo_step() {
+    let mut h = harness(&["a", "b"]);
+    h.click(Target::PrioBtn(1));
+    assert_eq!(h.app.prio_pick, Some(1));
+    assert_eq!(h.app.sel, 1, "the clicked row is selected");
+    assert!(h.screen().contains("Priority:"), "{}", h.screen());
+    h.click(Target::PrioPick(Some(2)));
+    assert_eq!(h.app.prio_pick, None);
+    assert_eq!(priority_of(&h, 1), Some(2));
+    assert_eq!(priority_of(&h, 0), None);
+    assert!(h.screen().contains(" P2 "), "{}", h.screen());
+    h.key(KeyCode::Char('u'));
+    assert_eq!(priority_of(&h, 1), None, "one undo step");
+}
+
+#[test]
+fn the_picker_clears_closes_and_takes_keys() {
+    let mut h = harness(&["a", "b"]);
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('5'));
+    assert_eq!(priority_of(&h, 0), Some(5));
+    // the none chip clears
+    h.click(Target::PrioBtn(0));
+    h.click(Target::PrioPick(None));
+    assert_eq!(priority_of(&h, 0), None);
+    // a click elsewhere closes without a change
+    h.click(Target::PrioBtn(0));
+    h.click(Target::Check(1));
+    assert_eq!(h.app.prio_pick, None);
+    assert!(
+        !h.app.store.lists[0].items[1].done,
+        "the click only closed it"
+    );
+    // right-click and the wheel close it too
+    h.click(Target::PrioBtn(0));
+    let p = h.at(Target::Text(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Right), p);
+    assert_eq!(h.app.prio_pick, None);
+    assert!(h.app.confirm.is_none(), "the right-click only closed it");
+    h.click(Target::PrioBtn(0));
+    h.mouse(MouseEventKind::ScrollDown, p);
+    assert_eq!(h.app.prio_pick, None);
+    // keys: `-` clears, digits above 7 close, ctrl+c still quits
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('1'));
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('9'));
+    assert_eq!(priority_of(&h, 0), Some(1));
+    h.key(KeyCode::Char('p'));
+    h.key(KeyCode::Char('-'));
+    assert_eq!(priority_of(&h, 0), None);
+    h.key(KeyCode::Char('p'));
+    h.app
+        .on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(h.app.quit);
+}
+
+#[test]
+fn the_picker_does_not_open_on_an_empty_list() {
+    let mut h = harness(&[]);
+    h.key(KeyCode::Char('p'));
+    assert_eq!(h.app.prio_pick, None);
+}
+
+#[test]
+fn the_priority_chip_is_colored_by_level_and_the_flag_is_dim() {
+    let mut h = harness(&["a", "b", "c"]);
+    for (i, level) in [(0, 0), (1, 4)] {
+        h.app.store.set_priority(0, i, Some(level));
+    }
+    h.draw();
+    let theme = h.app.cfg.theme;
+    assert_eq!(fg_at(&h, h.at(Target::PrioBtn(0))), theme.priority[0]);
+    assert_eq!(fg_at(&h, h.at(Target::PrioBtn(1))), theme.priority[4]);
+    assert_ne!(theme.priority[0], theme.priority[4]);
+    assert_eq!(fg_at(&h, h.at(Target::PrioBtn(2))), theme.dim, "unset flag");
+}
+
+#[test]
+fn a_narrow_row_drops_the_priority_slot_and_keeps_its_text() {
+    let mut h = harness(&["a todo"]);
+    h.term = Terminal::new(TestBackend::new(30, 12)).unwrap();
+    h.draw();
+    assert!(h.app.hits.iter().all(|(_, t)| *t != Target::PrioBtn(0)));
+    assert!(h.screen().contains("a todo"), "{}", h.screen());
+    h.key(KeyCode::Char('p')); // the picker still works by key, in its compact form
+    h.draw();
+    h.click(Target::PrioPick(Some(7)));
+    assert_eq!(priority_of(&h, 0), Some(7));
 }
