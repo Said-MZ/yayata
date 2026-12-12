@@ -597,6 +597,7 @@ impl App {
     fn start_edit(&mut self, kind: EditKind) {
         let text = match kind {
             EditKind::NewTodo | EditKind::NewList => Some(""),
+            EditKind::Due(i) => self.store.item(self.list, i).map(|_| ""),
             EditKind::Todo(i) => self.store.item(self.list, i).map(|t| t.text.as_str()),
             EditKind::RenameList(i) => self.store.lists.get(i).map(|l| l.name.as_str()),
         };
@@ -604,6 +605,10 @@ impl App {
             self.edit = Some(Edit::new(kind, text));
             if kind == EditKind::NewTodo {
                 self.view.show_row(self.visible().len()); // the add row is where typing happens
+            } else if let EditKind::Due(i) = kind
+                && let Some(row) = self.row_of(i)
+            {
+                self.view.show_row(row); // the prompt is drawn over the todo's row
             }
         }
     }
@@ -637,6 +642,14 @@ impl App {
                 .inspect(|&i| self.switch_list(i))
                 .is_some(),
             EditKind::RenameList(i) => self.store.rename_list(i, text),
+            EditKind::Due(i) => {
+                if let Ok(due) = crate::due::parse(text, chrono::Local::now()) {
+                    self.store.set_due(list, i, due)
+                } else {
+                    self.flash("due date not understood, nothing changed");
+                    false
+                }
+            }
         };
         applied.then_some(edit.kind)
     }
@@ -668,7 +681,7 @@ impl App {
     /// What an edit is about, by identity. None when its todo or list is already gone.
     fn edit_target(&self, kind: EditKind) -> Option<EditTarget> {
         match kind {
-            EditKind::Todo(i) => self
+            EditKind::Todo(i) | EditKind::Due(i) => self
                 .store
                 .item(self.list, i)
                 .map(|t| EditTarget::Todo(t.id)),
@@ -686,7 +699,10 @@ impl App {
         match target {
             EditTarget::Todo(id) => self.store.locate(*id).map(|(l, i)| {
                 self.list = l;
-                EditKind::Todo(i)
+                match kind {
+                    EditKind::Due(_) => EditKind::Due(i),
+                    _ => EditKind::Todo(i),
+                }
             }),
             EditTarget::List(name) => {
                 let at = self.store.lists.iter().position(|l| &l.name == name);
@@ -698,6 +714,14 @@ impl App {
 
     /// Enter: commit, and after a new todo reopen the box for fast entry.
     fn submit_edit(&mut self) {
+        // an unreadable due date keeps the prompt open so it can be corrected
+        if let Some(edit) = &self.edit
+            && matches!(edit.kind, EditKind::Due(_))
+            && crate::due::parse(edit.text(), chrono::Local::now()).is_err()
+        {
+            self.flash("due date not understood, try \"3d\" or \"fri 18:00\"");
+            return;
+        }
         if self.commit_edit() == Some(EditKind::NewTodo) {
             self.start_edit(EditKind::NewTodo);
         }

@@ -1805,3 +1805,53 @@ fn a_busy_command_line_writer_never_makes_the_app_drop_a_toggle() {
         assert!(open.is_empty(), "toggles dropped: {open:?}");
     }
 }
+
+#[test]
+fn due_prompt_previews_saves_clears_and_keeps_bad_input_open() {
+    let mut h = harness(&["a", "b"]);
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Char('w'));
+    h.type_str("tomorrow 9am");
+    assert!(h.screen().contains("Due: tomorrow 9am"));
+    assert!(h.screen().contains('→'), "live preview of the parsed date");
+    h.key(KeyCode::Enter);
+    assert!(h.app.edit.is_none());
+    let due = h.app.store.lists[0].items[1].due.expect("due saved");
+    assert!(h.app.store.lists[0].items[0].due.is_none());
+
+    h.key(KeyCode::Char('w'));
+    h.type_str("nonsense");
+    assert!(h.screen().contains("not understood"));
+    h.key(KeyCode::Enter);
+    assert!(h.app.edit.is_some(), "bad input keeps the prompt open");
+    assert_eq!(h.app.store.lists[0].items[1].due, Some(due));
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.store.lists[0].items[1].due, Some(due), "Esc cancels");
+
+    h.key(KeyCode::Char('w'));
+    h.key(KeyCode::Enter); // empty input clears
+    assert_eq!(h.app.store.lists[0].items[1].due, None);
+    h.key(KeyCode::Char('u'));
+    assert_eq!(h.app.store.lists[0].items[1].due, Some(due), "undoable");
+}
+
+#[test]
+fn due_prompt_opens_on_its_own_row_when_scrolled_and_survives_a_bad_click_and_tiny_screens() {
+    let names = many(40);
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    h.key(KeyCode::Char('G'));
+    h.key(KeyCode::Char('w'));
+    h.type_str("nonsense");
+    assert!(h.screen().contains("Due: nonsense"), "prompt is on screen");
+    h.click(Target::Tab(1)); // click away with unreadable input
+    assert!(h.app.edit.is_none());
+    assert!(h.app.store.lists[0].items.iter().all(|t| t.due.is_none()));
+    assert!(h.screen().contains("not understood"), "says why it dropped");
+
+    let mut small = harness(&["a"]);
+    small.term = Terminal::new(TestBackend::new(30, 9)).unwrap();
+    small.key(KeyCode::Char('w'));
+    small.type_str("tomorrow 9am");
+    assert!(small.screen().contains("Due:"));
+}

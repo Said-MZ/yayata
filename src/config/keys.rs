@@ -30,12 +30,13 @@ pub enum Action {
     NewList,
     RenameList,
     DeleteList,
+    DueDate,
     Theme,
     Help,
 }
 
 impl Action {
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 29] = [
         Action::Quit,
         Action::Down,
         Action::Up,
@@ -62,6 +63,7 @@ impl Action {
         Action::NewList,
         Action::RenameList,
         Action::DeleteList,
+        Action::DueDate,
         Action::Theme,
         Action::Help,
     ];
@@ -96,6 +98,7 @@ impl Action {
             Action::NewList => "new_list",
             Action::RenameList => "rename_list",
             Action::DeleteList => "delete_list",
+            Action::DueDate => "due_date",
             Action::Theme => "theme",
             Action::Help => "help",
         }
@@ -130,6 +133,7 @@ impl Action {
             Action::NewList => "new list",
             Action::RenameList => "rename list",
             Action::DeleteList => "delete list",
+            Action::DueDate => "set due date",
             Action::Theme => "cycle theme",
             Action::Help => "toggle help",
         }
@@ -163,6 +167,7 @@ impl Action {
             Action::NewList => &["n"],
             Action::RenameList => &["r"],
             Action::DeleteList => &["D"],
+            Action::DueDate => &["w"], // "d" and "D" are taken by delete and delete list
             Action::Theme => &["t"],
             Action::Help => &["?"],
         }

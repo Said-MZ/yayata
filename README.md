@@ -98,7 +98,7 @@ down = ["j", "down", "n"]
 
 Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$YAYATA_THEMES`) with the twelve color keys below, each as `"#rrggbb"`, then set `theme = "mytheme"`. Copy one of the [built-in themes](themes) as a start. A missing or bad key shows a warning naming the file and key. The `t` key cycles the built-in themes only.
 
-Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right expanded collapsed`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right indent outdent fold priority clear_priority next_list prev_list new_list rename_list delete_list theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
+Colors: `bg fg dim accent accent2 done select hover border danger success bar`. Icons: `checked unchecked add delete edit handle list sep_left sep_right expanded collapsed`. Actions: `quit down up top bottom toggle add edit delete undo redo move_up move_down move_list_left move_list_right indent outdent fold priority clear_priority next_list prev_list new_list rename_list delete_list due_date theme help`. Key syntax: a character (`j`, `G`, `?`), a name (`space enter esc tab backtab backspace delete up down left right home end`), and optional `ctrl+`, `alt+`, `shift+` prefixes.
 
 ## Develop
 

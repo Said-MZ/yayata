@@ -215,6 +215,8 @@ struct TodoView {
     parent: Option<u64>,
     collapsed: bool,
     priority: Option<u8>,
+    /// Due date in unix seconds, null when none.
+    due: Option<i64>,
 }
 
 fn view(list: &List, i: usize) -> TodoView {
@@ -228,6 +230,7 @@ fn view(list: &List, i: usize) -> TodoView {
         parent: list.parent(i).map(|p| list.items[p].id),
         collapsed: todo.collapsed,
         priority: todo.priority,
+        due: todo.due,
     }
 }
 
