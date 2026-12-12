@@ -282,6 +282,9 @@ pub struct App {
     pub show_help: bool,
     /// The todo whose priority picker is open.
     pub prio_pick: Option<usize>,
+    /// When and at which column a click opened the picker, so a double-click on the flag
+    /// does not also pick the chip that was drawn under it.
+    prio_opened: Option<(Instant, u16)>,
     /// The open sort menu and its highlighted row.
     pub sort_menu: Option<usize>,
     pub quit: bool,
@@ -312,6 +315,7 @@ impl App {
             edit_pos: None,
             show_help: false,
             prio_pick: None,
+            prio_opened: None,
             sort_menu: None,
             quit: false,
             msg: None,

@@ -2009,3 +2009,31 @@ fn a_narrow_row_drops_the_priority_slot_and_keeps_its_text() {
     h.click(Target::PrioPick(Some(7)));
     assert_eq!(priority_of(&h, 0), Some(7));
 }
+
+#[test]
+fn a_double_click_on_the_flag_does_not_pick_a_chip() {
+    let mut h = harness(&["a"]);
+    h.term = Terminal::new(TestBackend::new(54, 12)).unwrap(); // the chips reach under the flag
+    h.draw();
+    let flag = h.at(Target::PrioBtn(0));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), flag);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), flag);
+    assert_eq!(h.app.prio_pick, Some(0));
+    // the second click lands where the picker drew a chip
+    h.mouse(MouseEventKind::Down(MouseButton::Left), flag);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), flag);
+    assert_eq!(priority_of(&h, 0), None, "no chip was chosen");
+    assert_eq!(h.app.prio_pick, Some(0), "the picker stays open");
+}
+
+#[test]
+fn a_picker_for_a_row_off_screen_is_not_drawn() {
+    let items: Vec<String> = (0..40).map(|n| format!("todo {n}")).collect();
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness(&refs);
+    h.key(KeyCode::Char('p'));
+    assert!(h.screen().contains("Priority:"), "{}", h.screen());
+    h.app.view.offset = 20; // as if the row had scrolled away
+    h.draw();
+    assert!(!h.screen().contains("Priority:"), "{}", h.screen());
+}
