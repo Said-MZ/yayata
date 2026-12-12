@@ -27,7 +27,7 @@ due_format = "%b %d %H:%M"
 
 [icons]
 preset = "nerd"       # nerd | unicode (no Nerd Font needed) | ascii (any terminal)
-# checked = ""  # override single icons: checked unchecked add delete edit handle list sep_left sep_right expanded collapsed
+# checked = ""  # override single icons: checked unchecked add delete edit handle list sep_left sep_right expanded collapsed priority due sort lock more
 
 [layout]
 border = "rounded"    # rounded | plain | double | thick
