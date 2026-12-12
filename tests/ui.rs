@@ -2331,3 +2331,26 @@ fn the_due_view_pill_shows_only_with_a_due_date_and_toggles_countdown_and_date()
         "the sort pill still works beside it"
     );
 }
+
+#[test]
+fn both_header_pills_stay_on_their_hit_rects_in_a_narrow_terminal() {
+    let mut h = harness(&["a"]);
+    h.app.store.set_due(
+        0,
+        0,
+        Some(chrono::Utc::now().timestamp() + 3 * 86_400 + 600),
+    );
+    for width in [40, 34, 30] {
+        h.term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        h.draw();
+        for (target, word) in [(Target::DueViewBtn, "countdown"), (Target::SortBtn, "Sort")] {
+            let Some((rect, _)) = h.app.hits.iter().find(|(_, t)| *t == target).copied() else {
+                continue; // cut off by the border: no target, nothing to misclick
+            };
+            let cells: String = (rect.x..rect.right())
+                .map(|x| h.term.backend().buffer()[(x, rect.y)].symbol().to_string())
+                .collect();
+            assert!(cells.contains(word), "{width}: {target:?} {cells:?}");
+        }
+    }
+}

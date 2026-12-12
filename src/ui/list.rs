@@ -96,14 +96,25 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
             .right_aligned(),
         );
     frame.render_widget(outer, area);
-    // the right-aligned title ends one column before the corner
-    let mut x = (area.right() - 1).saturating_sub(cols(progress.width()));
-    for (pill, target) in pills.iter().rev() {
+    // The right-aligned title ends one column before the corner; one too wide for the border
+    // starts at the left corner instead and is cut off on the right.
+    let total = pills
+        .iter()
+        .map(|(pill, _)| cols(pill.width()))
+        .sum::<u16>()
+        + cols(progress.width());
+    let inner = area.width.saturating_sub(2);
+    let mut x = if total > inner {
+        area.x + 1
+    } else {
+        area.right() - 1 - total
+    };
+    for (pill, target) in &pills {
         let w = cols(pill.width());
-        x = x.saturating_sub(w);
-        if x > area.x {
+        if x + w < area.right() {
             out.hit(Rect::new(x, area.y, w, 1), *target);
         }
+        x += w;
     }
 
     let rows = view.rows;
