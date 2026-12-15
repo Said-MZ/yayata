@@ -19,9 +19,10 @@ pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, out: &mut Out) {
     let EditKind::Due(i) = edit.kind else { return };
     let theme = app.cfg.theme;
     let rows = view.rows;
-    let line = app
-        .row_of(i)
-        .map_or(0, |row| view.line_of(row).unwrap_or(u16::MAX));
+    let line = app.row_of(i).map_or(0, |row| {
+        view.line_of(row)
+            .unwrap_or(if row < view.offset { 0 } else { u16::MAX })
+    });
     let y = rows.y + line.min(rows.height.saturating_sub(1));
     let row = Rect::new(rows.x, y, rows.width, 1);
     for x in row.left()..row.right() {

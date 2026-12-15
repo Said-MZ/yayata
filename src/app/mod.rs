@@ -139,24 +139,29 @@ impl Viewport {
             .sum()
     }
 
+    /// Smallest offset that still fits row `last` at the bottom of the viewport.
+    fn first_fitting(&self, last: usize) -> usize {
+        let (mut top, mut lines) = (last, 1);
+        while top > 0 && lines + self.gap(top) < self.height() {
+            lines += self.gap(top) + 1;
+            top -= 1;
+        }
+        top
+    }
+
     /// Scroll just enough to show `row`.
     fn show_row(&mut self, row: usize) {
-        if row < self.offset {
-            self.offset = row;
+        self.offset = if row < self.offset {
+            row
         } else {
-            while self.offset < row && self.span(self.offset, row) > self.height() {
-                self.offset += 1;
-            }
-        }
+            self.offset.max(self.first_fitting(row))
+        };
     }
 
     /// Largest offset that still fills the viewport with the last of `total` rows at the bottom.
     #[must_use]
     pub fn max_offset(&self, total: usize) -> usize {
-        let last = total.saturating_sub(1);
-        (0..last)
-            .find(|&o| self.span(o, last) <= self.height())
-            .unwrap_or(last)
+        self.first_fitting(total.saturating_sub(1))
     }
 
     /// Keep the offset valid for `total` rows (after a resize or delete).
