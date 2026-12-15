@@ -6,6 +6,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 ### Added
 
 - Spacing between todos: `layout.sibling_gap` (blank rows before each top-level todo) and `layout.nest_gap` (blank rows before each nested todo), both 0 to 20. `layout.separator` (`line` by default, or `none`) draws a thin solid line in the blank rows between top-level todos. `layout.separator_opacity` (0 to 100, default 4) sets how strongly it shows: the line is `bg` blended toward `fg`, so it works on every theme. Without truecolor it uses the nearest 256-color.
@@ -79,7 +81,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Several built-in themes, icon presets (nerd, unicode, ascii) and a TOML config for colors, icons, layout and keys.
 - Todos are stored as JSON, with undo and redo.
 
-[Unreleased]: https://github.com/Said-MZ/yayata/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Said-MZ/yayata/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Said-MZ/yayata/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Said-MZ/yayata/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Said-MZ/yayata/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Said-MZ/yayata/compare/v0.1.0...v0.2.0
