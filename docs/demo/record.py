@@ -9,7 +9,7 @@ The demo uses a throwaway data file and config, never your todos.
 
 A caption on a row below the app names each click, because a GIF cannot show the pointer.
 """
-import fcntl, json, os, pty, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time
 
 COLS, ROWS = 90, 22  # the app's size; the cast has one more row for the captions
 binary, out_path = sys.argv[1], sys.argv[2]
@@ -102,7 +102,10 @@ pump(1.0)
 caption("Click the checkbox: done")
 click(10, 4)
 pump(1.5)
-pump(0.5)  # no quit: the last frame stays on screen
+pump(0.5)  # no quit key: the last frame stays on screen
+os.kill(pid, signal.SIGTERM)
+os.waitpid(pid, 0)
+shutil.rmtree(tmp)
 
 with open(out_path, "w") as f:
     f.write(json.dumps({"version": 2, "width": COLS, "height": ROWS + 1, "timestamp": int(start), "env": {"TERM": "xterm-256color"}}) + "\n")
