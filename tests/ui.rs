@@ -2694,16 +2694,20 @@ fn a_dragged_todo_keeps_its_line_when_the_drag_changes_its_depth() {
 }
 
 #[test]
-fn big_gaps_clamp_to_twenty_and_still_scroll() {
+fn a_gap_taller_than_the_viewport_shows_one_row_at_a_time_and_clicks_land() {
     let cfg = Config::from_toml("[layout]\nsibling_gap = 500").unwrap();
     assert_eq!(cfg.layout.sibling_gap, 20);
     let mut h = harness_cfg(&["a", "b", "c"], cfg);
-    let x = h.at(Target::Text(0)).0;
-    h.key(KeyCode::Char('G'));
-    assert!(h.app.hits.iter().any(|(_, t)| *t == Target::AddRow) || h.app.view.offset > 0);
-    h.mouse(
-        MouseEventKind::Down(MouseButton::Left),
-        (x, h.at(Target::Text(2)).1),
-    );
-    assert_eq!(h.app.sel, 2);
+    h.term = Terminal::new(TestBackend::new(90, 10)).unwrap();
+    h.draw();
+    for want in 0..3 {
+        let on_screen: Vec<usize> = (0..3)
+            .filter(|&i| h.app.hits.iter().any(|(_, t)| *t == Target::Text(i)))
+            .collect();
+        assert_eq!(on_screen, [want], "one row at a time");
+        let p = h.at(Target::Text(want));
+        h.mouse(MouseEventKind::Down(MouseButton::Left), p);
+        assert_eq!(h.app.sel, want, "click lands on the visible row");
+        h.key(KeyCode::Char('j'));
+    }
 }
