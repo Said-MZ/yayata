@@ -38,7 +38,16 @@ fn arrows_in_edit_mode_move_the_cursor_not_the_list() {
     assert!(h.app.edit.is_some(), "still editing");
 }
 
+/// The default config with no blank rows, so most tests can count on adjacent rows.
+fn flat() -> Config {
+    Config::from_toml("[layout]\nsibling_gap = 0").unwrap()
+}
+
 fn harness(items: &[&str]) -> H {
+    harness_cfg(items, flat())
+}
+
+fn harness_cfg(items: &[&str], cfg: Config) -> H {
     let store = Store::new(vec![
         List {
             name: "Inbox".into(),
@@ -52,7 +61,7 @@ fn harness(items: &[&str]) -> H {
         },
     ]);
     let mut h = H {
-        app: App::new(store, Config::default(), None),
+        app: App::new(store, cfg, None),
         term: Terminal::new(TestBackend::new(90, 20)).unwrap(),
     };
     h.draw();
@@ -2585,5 +2594,240 @@ fn help_lists_the_new_mouse_controls_first_and_the_footer_names_the_icons() {
         h.screen().contains(&format!("{} priority", icons.priority)),
         "{}",
         h.screen()
+    );
+}
+
+// ---- spacing between todos ----
+
+fn spaced_harness(cfg: &str) -> H {
+    let mut h = harness_cfg(&["a", "b", "c"], Config::from_toml(cfg).unwrap());
+    h.app.store.lists[0].items[1].depth = 1;
+    h.draw();
+    h
+}
+
+fn y_of(h: &H, i: usize) -> u16 {
+    h.at(Target::Text(i)).1
+}
+
+#[test]
+fn default_spacing_puts_a_blank_row_between_top_level_todos_only() {
+    let mut h = harness_cfg(&["a", "b", "c", "d"], Config::default());
+    h.app.store.lists[0].items[1].depth = 1;
+    h.app.store.lists[0].items[2].depth = 1;
+    h.draw();
+    let y: Vec<u16> = (0..4).map(|i| y_of(&h, i)).collect();
+    assert_eq!(y[1], y[0] + 1, "child right under its parent");
+    assert_eq!(y[2], y[1] + 1, "nested siblings stay tight");
+    assert_eq!(
+        y[3],
+        y[2] + 2,
+        "one blank row before the next top-level todo"
+    );
+}
+
+#[test]
+fn spacing_keys_move_rows_and_clicks_still_hit_the_right_todo() {
+    let mut h = spaced_harness("[layout]\nsibling_gap = 2\nnest_gap = 1");
+    let y: Vec<u16> = (0..3).map(|i| y_of(&h, i)).collect();
+    assert_eq!(y[1], y[0] + 2, "nest_gap before the child");
+    assert_eq!(y[2], y[1] + 3, "sibling_gap before the next top-level todo");
+    let x = h.at(Target::Text(2)).0;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (x, y[2]));
+    assert_eq!(h.app.sel, 2);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (x, y[1] + 1));
+    assert_eq!(h.app.sel, 2, "a click on a blank row selects nothing");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (x, y[1]));
+    assert_eq!(h.app.sel, 1);
+}
+
+#[test]
+fn spacing_scrolls_by_screen_lines() {
+    let items: Vec<String> = (0..30).map(|i| format!("item {i}")).collect();
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let mut h = harness_cfg(
+        &refs,
+        Config::from_toml("[layout]\nsibling_gap = 2").unwrap(),
+    );
+    let height = usize::from(h.app.view.rows.height);
+    let on_screen = (0..30)
+        .filter(|&i| h.app.hits.iter().any(|(_, t)| *t == Target::Text(i)))
+        .count();
+    assert_eq!(on_screen, height.div_ceil(3));
+    let p = h.at(Target::Text(0));
+    for _ in 0..40 {
+        h.mouse(MouseEventKind::ScrollDown, p);
+    }
+    assert!(
+        h.app.hits.iter().any(|(_, t)| *t == Target::AddRow),
+        "add row reachable"
+    );
+    assert_eq!(
+        h.app.view.line_of(30).map(usize::from),
+        Some(height - 1),
+        "add row sits at the bottom"
+    );
+}
+
+#[test]
+fn a_dragged_todo_keeps_its_line_when_the_drag_changes_its_depth() {
+    let mut h = harness_cfg(&["a", "b", "c"], Config::default());
+    h.app.store.lists[0].items[1].depth = 1;
+    h.draw();
+    let from = h.at(Target::Handle(2));
+    let y = from.1;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    for dx in [4, 8, 8] {
+        h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0 + dx, y));
+    }
+    assert!(
+        h.app.store.lists[0].items[2].depth > 1,
+        "the drag nested it"
+    );
+    assert_eq!(
+        h.at(Target::Handle(2)).1,
+        y,
+        "same line while its depth changed"
+    );
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0, y));
+    assert_eq!(h.at(Target::Handle(2)).1, y, "and when it comes back");
+}
+
+#[test]
+fn a_gap_taller_than_the_viewport_shows_one_row_at_a_time_and_clicks_land() {
+    let cfg = Config::from_toml("[layout]\nsibling_gap = 500").unwrap();
+    assert_eq!(cfg.layout.sibling_gap, 20);
+    let mut h = harness_cfg(&["a", "b", "c"], cfg);
+    h.term = Terminal::new(TestBackend::new(90, 10)).unwrap();
+    h.draw();
+    for want in 0..3 {
+        let on_screen: Vec<usize> = (0..3)
+            .filter(|&i| h.app.hits.iter().any(|(_, t)| *t == Target::Text(i)))
+            .collect();
+        assert_eq!(on_screen, [want], "one row at a time");
+        let p = h.at(Target::Text(want));
+        h.mouse(MouseEventKind::Down(MouseButton::Left), p);
+        assert_eq!(h.app.sel, want, "click lands on the visible row");
+        h.key(KeyCode::Char('j'));
+    }
+}
+
+// ---- separator line ----
+
+fn line_rows(h: &H) -> Vec<u16> {
+    let line = h.app.cfg.theme.separator(
+        h.app.cfg.layout.separator_opacity,
+        yayata::config::truecolor(),
+    );
+    let buf = h.term.backend().buffer();
+    (0..buf.area.height)
+        .filter(|&y| {
+            (0..buf.area.width).any(|x| buf[(x, y)].symbol() == "─" && buf[(x, y)].fg == line)
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_fills_the_blank_row_between_top_level_todos_only() {
+    let mut h = harness_cfg(&["a", "b", "c", "d"], Config::default());
+    h.app.store.lists[0].items[1].depth = 1;
+    h.app.store.lists[0].items[2].depth = 1;
+    h.draw();
+    let y: Vec<u16> = (0..4).map(|i| y_of(&h, i)).collect();
+    assert_eq!(
+        line_rows(&h),
+        [y[2] + 1],
+        "one line, before the second top-level todo"
+    );
+    let tui = h.app.hits.at(40, y[2] + 1);
+    assert_eq!(tui, None, "the line is not clickable");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (40, y[2] + 1));
+    assert_eq!(h.app.sel, 0, "a click on the line selects nothing");
+}
+
+#[test]
+fn separator_none_and_nest_gap_rows_stay_blank() {
+    let mut h = harness_cfg(
+        &["a", "b", "c"],
+        Config::from_toml("[layout]\nseparator = 'none'").unwrap(),
+    );
+    assert_eq!(line_rows(&h), Vec::<u16>::new());
+    h.app.cfg = Config::from_toml("[layout]\nnest_gap = 2\nsibling_gap = 0").unwrap();
+    h.app.store.lists[0].items[1].depth = 1;
+    h.draw();
+    assert_eq!(
+        line_rows(&h),
+        Vec::<u16>::new(),
+        "nested gap rows have no line"
+    );
+}
+
+#[test]
+fn the_line_sits_in_the_middle_of_a_taller_gap_and_scrolls_with_the_rows() {
+    let mut h = harness_cfg(
+        &["a", "b", "c"],
+        Config::from_toml("[layout]\nsibling_gap = 3").unwrap(),
+    );
+    let (ya, yb) = (y_of(&h, 0), y_of(&h, 1));
+    assert!(line_rows(&h).contains(&(yb - 2)), "middle of 3 blank rows");
+    assert_eq!(yb - ya, 4);
+    h.term = Terminal::new(TestBackend::new(90, 13)).unwrap();
+    h.app.view.offset = 1;
+    h.draw();
+    assert_eq!(h.app.view.offset, 1);
+    assert_eq!(y_of(&h, 1), h.app.view.rows.y, "row 1 is first");
+    assert_eq!(
+        line_rows(&h),
+        [y_of(&h, 2) - 2],
+        "no line above the first shown row"
+    );
+}
+
+#[test]
+fn every_theme_draws_its_own_separator_color() {
+    for name in yayata::config::THEMES {
+        let mut h = harness_cfg(
+            &["a", "b"],
+            Config::from_toml(&format!("theme = '{name}'")).unwrap(),
+        );
+        h.draw();
+        assert_eq!(line_rows(&h).len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn the_lifted_todo_keeps_its_line_while_a_drag_nests_it() {
+    let mut h = harness_cfg(&["a", "b", "c"], Config::default());
+    h.draw();
+    let from = h.at(Target::Handle(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    for dx in [4, 8, 8] {
+        h.mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            (from.0 + dx, from.1),
+        );
+    }
+    assert!(
+        h.app.store.lists[0].items[2].depth > 0,
+        "nested by the drag"
+    );
+    assert_eq!(
+        line_rows(&h),
+        [y_of(&h, 1) - 1, y_of(&h, 2) - 1],
+        "lines stay where the start depth put them"
+    );
+}
+
+#[test]
+fn separator_opacity_sets_the_line_color() {
+    let cfg = Config::from_toml("[layout]\nseparator_opacity = 100").unwrap();
+    let mut h = harness_cfg(&["a", "b"], cfg);
+    h.draw();
+    assert_eq!(line_rows(&h).len(), 1);
+    let buf = h.term.backend().buffer();
+    let y = line_rows(&h)[0];
+    assert_eq!(
+        buf[(10, y)].fg,
+        h.app.cfg.theme.separator(100, yayata::config::truecolor())
     );
 }

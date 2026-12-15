@@ -191,7 +191,7 @@ impl App {
             Action::Help => self.show_help = true,
         }
         if self.edit.is_none() {
-            self.view.show_row(self.sel); // an opened editor already scrolled itself into view
+            self.show_row(self.sel); // an opened editor already scrolled itself into view
         }
     }
 

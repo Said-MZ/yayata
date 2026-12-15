@@ -27,11 +27,10 @@ pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, tabs: Rect, out: &mut 
             } else {
                 format!(" and {nested} nested")
             };
-            let line = u16::try_from(
-                app.row_of(i)
-                    .map_or(0, |row| row.saturating_sub(view.offset)),
-            )
-            .unwrap_or(u16::MAX);
+            let line = app.row_of(i).map_or(0, |row| {
+                view.line_of(row)
+                    .unwrap_or(if row < view.offset { 0 } else { u16::MAX })
+            });
             let y = rows.y + line.min(rows.height.saturating_sub(1));
             (
                 format!("Delete \"{}\"{with}?", todo.text),

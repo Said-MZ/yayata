@@ -53,6 +53,41 @@ pub struct Theme {
     pub priority: [Color; 8],
 }
 
+/// Whether the terminal shows 24-bit colors (`COLORTERM=truecolor` or `24bit`), read once.
+#[must_use]
+pub fn truecolor() -> bool {
+    static TRUECOLOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRUECOLOR.get_or_init(|| {
+        std::env::var("COLORTERM").is_ok_and(|v| v.contains("truecolor") || v.contains("24bit"))
+    })
+}
+
+/// Squared distance between two rgb colors.
+fn distance(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
+    let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
+    d(a.0, b.0) + d(a.1, b.1) + d(a.2, b.2)
+}
+
+/// rgb of an xterm 256-color index from 16 up (the 6x6x6 cube, then the gray ramp).
+fn xterm_rgb(index: u8) -> (u8, u8, u8) {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    if index >= 232 {
+        let v = 8 + 10 * (index - 232);
+        return (v, v, v);
+    }
+    let i = usize::from(index - 16);
+    (LEVELS[i / 36], LEVELS[i / 6 % 6], LEVELS[i % 6])
+}
+
+/// The xterm index nearest to `want` that is not `not` (so a faint line never vanishes into
+/// the background's own nearest color).
+fn nearest_256(want: (u8, u8, u8), not: u8) -> u8 {
+    (16..=255)
+        .filter(|&i| i != not)
+        .min_by_key(|&i| distance(xterm_rgb(i), want))
+        .unwrap_or(not)
+}
+
 /// Theme-file and `[colors]` names of the priority colors.
 const PRIORITY_KEYS: [&str; 8] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
 
@@ -184,6 +219,30 @@ impl Theme {
             }),
             None => Ok(theme),
         }
+    }
+
+    /// The separator line color: `bg` blended `opacity` percent of the way toward `fg`. Without
+    /// truecolor it is the nearest 256-color index that differs from the background's.
+    #[must_use]
+    pub fn separator(&self, opacity: u8, truecolor: bool) -> Color {
+        let (Color::Rgb(br, bg, bb), Color::Rgb(fr, fg, fb)) = (self.bg, self.fg) else {
+            return self.dim;
+        };
+        if opacity == 0 {
+            return self.bg; // fully transparent, even where only the nearest 256-color exists
+        }
+        let pct = i32::from(opacity.min(100));
+        let mix = |from: u8, to: u8| {
+            let (from, to) = (i32::from(from), i32::from(to));
+            u8::try_from((from + ((to - from) * pct + 50).div_euclid(100)).clamp(0, 255))
+                .unwrap_or(0)
+        };
+        let blend = (mix(br, fr), mix(bg, fg), mix(bb, fb));
+        if truecolor {
+            return Color::Rgb(blend.0, blend.1, blend.2);
+        }
+        let bg_index = nearest_256((br, bg, bb), 0);
+        Color::Indexed(nearest_256(blend, bg_index))
     }
 
     /// Override one color by its config name. Returns false for an unknown name.
@@ -353,6 +412,71 @@ mod tests {
         }
         assert_eq!((theme.bg, theme.bar, theme.danger), (red, red, red));
         assert!(!theme.set("nope", red));
+    }
+
+    #[test]
+    fn separator_blends_bg_toward_fg() {
+        let t = Theme::default();
+        assert_eq!(t.separator(0, true), t.bg);
+        assert_eq!(t.separator(100, true), t.fg);
+        assert_eq!(t.separator(250, true), t.fg, "clamped");
+        let Color::Rgb(r, ..) = t.separator(50, true) else {
+            panic!("not rgb")
+        };
+        let (Color::Rgb(br, ..), Color::Rgb(fr, ..)) = (t.bg, t.fg) else {
+            panic!("not rgb")
+        };
+        assert!(r > br && r < fr);
+    }
+
+    #[test]
+    fn every_theme_shows_a_faint_line_at_the_default_opacity() {
+        for name in THEMES {
+            let t = Theme::builtin(name).unwrap();
+            let ratio = contrast(t.separator(4, true), t.bg);
+            assert!((1.04..=1.2).contains(&ratio), "{name}: {ratio:.2}");
+            assert_ne!(t.separator(4, true), t.select, "{name}");
+            assert_ne!(t.separator(4, true), t.hover, "{name}");
+        }
+    }
+
+    #[test]
+    fn xterm_palette_corners() {
+        assert_eq!(xterm_rgb(16), (0, 0, 0));
+        assert_eq!(xterm_rgb(231), (255, 255, 255));
+        assert_eq!(xterm_rgb(232), (8, 8, 8));
+        assert_eq!(xterm_rgb(255), (238, 238, 238));
+    }
+
+    #[test]
+    fn zero_opacity_hides_the_line_and_full_opacity_is_near_fg_without_truecolor() {
+        let theme = Theme::default();
+        assert_eq!(theme.separator(0, false), theme.bg);
+        let Color::Indexed(index) = theme.separator(100, false) else {
+            panic!("not indexed")
+        };
+        let Color::Rgb(red, green, blue) = theme.fg else {
+            panic!("not rgb")
+        };
+        let want = (red, green, blue);
+        assert!(
+            (16..=255).all(|j| distance(xterm_rgb(index), want) <= distance(xterm_rgb(j), want))
+        );
+    }
+
+    #[test]
+    fn without_truecolor_the_line_is_an_indexed_color_unlike_the_background() {
+        for name in THEMES {
+            let t = Theme::builtin(name).unwrap();
+            for opacity in [2, 4, 40] {
+                let Color::Indexed(line) = t.separator(opacity, false) else {
+                    panic!("{name}: not indexed")
+                };
+                let Color::Rgb(r, g, b) = t.bg else { panic!() };
+                assert_ne!(line, nearest_256((r, g, b), 0), "{name} at {opacity}");
+                assert!(line >= 16);
+            }
+        }
     }
 
     #[test]

@@ -72,6 +72,7 @@ impl App {
             });
         } else {
             let total = self.visible().len() + 1;
+            self.view.gaps = self.row_gaps();
             match wheel {
                 Wheel::Up => self.view.scroll_up(SCROLL_STEP, total),
                 Wheel::Down => self.view.scroll_down(SCROLL_STEP, total),
@@ -332,6 +333,7 @@ impl App {
         if rows.is_empty() {
             return;
         }
+        self.view.gaps = self.row_gaps();
         self.view.autoscroll(y, rows.len());
         let over = rows[self.view.row_at(y).min(rows.len() - 1)];
         let list = &self.store.lists[self.list];

@@ -6,7 +6,7 @@ mod theme;
 pub use icons::Icons;
 pub use keys::{Action, Binding, KeyMap, parse_key};
 use theme::DEFAULT_THEME;
-pub use theme::{THEMES, Theme, ThemeError, parse_color};
+pub use theme::{THEMES, Theme, ThemeError, parse_color, truecolor};
 
 use ratatui::widgets::BorderType;
 use serde::Deserialize;
@@ -26,7 +26,29 @@ pub struct Layout {
     pub show_buttons: bool,
     pub show_help_hint: bool,
     pub padding: u16,
+    /// Blank rows before a top-level todo (between top-level todos and after a nested block).
+    pub sibling_gap: u16,
+    /// Blank rows before a nested todo (around and inside a nested block).
+    pub nest_gap: u16,
+    /// Line drawn in the blank rows between top-level todos.
+    pub separator: Separator,
+    /// How strongly the separator line shows, as a percent: its color is `bg` blended this far
+    /// toward `fg`. 0 hides it.
+    pub separator_opacity: u8,
 }
+
+/// What fills the blank rows between top-level todos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Separator {
+    /// A thin solid line, in `bg` blended toward `fg` by `separator_opacity`.
+    #[default]
+    Line,
+    /// Blank rows only.
+    None,
+}
+
+/// Most blank rows `sibling_gap` and `nest_gap` take; larger values are clamped.
+pub const MAX_GAP: u16 = 20;
 
 impl Default for Layout {
     fn default() -> Self {
@@ -35,6 +57,10 @@ impl Default for Layout {
             show_buttons: true,
             show_help_hint: true,
             padding: 1,
+            sibling_gap: 1,
+            nest_gap: 0,
+            separator: Separator::Line,
+            separator_opacity: 4,
         }
     }
 }
@@ -84,6 +110,10 @@ struct RawLayout {
     show_buttons: Option<bool>,
     show_help_hint: Option<bool>,
     padding: Option<u16>,
+    sibling_gap: Option<toml::Value>,
+    nest_gap: Option<toml::Value>,
+    separator: Option<String>,
+    separator_opacity: Option<toml::Value>,
 }
 
 impl Default for Config {
@@ -226,12 +256,61 @@ fn build_layout(raw: &RawLayout, warnings: &mut Vec<String>) -> Layout {
             BorderType::Rounded
         }
     };
+    let separator = match raw.separator.as_deref() {
+        None | Some("line") => Separator::Line,
+        Some("none") => Separator::None,
+        Some(other) => {
+            warnings.push(format!("layout.separator '{other}' unknown, using line"));
+            Separator::Line
+        }
+    };
     Layout {
         border,
+        separator,
         show_buttons: raw.show_buttons.unwrap_or(defaults.show_buttons),
         show_help_hint: raw.show_help_hint.unwrap_or(defaults.show_help_hint),
         padding: raw.padding.unwrap_or(defaults.padding).min(4),
+        sibling_gap: bounded(
+            "sibling_gap",
+            raw.sibling_gap.as_ref(),
+            (defaults.sibling_gap, MAX_GAP),
+            warnings,
+        ),
+        nest_gap: bounded(
+            "nest_gap",
+            raw.nest_gap.as_ref(),
+            (defaults.nest_gap, MAX_GAP),
+            warnings,
+        ),
+        separator_opacity: u8::try_from(bounded(
+            "separator_opacity",
+            raw.separator_opacity.as_ref(),
+            (u16::from(defaults.separator_opacity), 100),
+            warnings,
+        ))
+        .unwrap_or(defaults.separator_opacity),
     }
+}
+
+/// A whole number in `0..=max`: a non-integer keeps the default, a number out of range is clamped.
+fn bounded(
+    key: &str,
+    value: Option<&toml::Value>,
+    (default, max): (u16, u16),
+    warnings: &mut Vec<String>,
+) -> u16 {
+    let Some(value) = value else { return default };
+    let Some(n) = value.as_integer() else {
+        warnings.push(format!(
+            "layout.{key} must be a whole number, using {default}"
+        ));
+        return default;
+    };
+    let clamped = n.clamp(0, i64::from(max));
+    if clamped != n {
+        warnings.push(format!("layout.{key} {n} is out of range, using {clamped}"));
+    }
+    u16::try_from(clamped).unwrap_or(default)
 }
 
 #[cfg(test)]
@@ -245,6 +324,47 @@ mod tests {
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
         assert_eq!(c.theme_name, "tokyonight");
         assert_eq!(c.layout, Layout::default());
+    }
+
+    #[test]
+    fn gaps_default_clamp_and_reject() {
+        let c = Config::from_toml("").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (1, 0));
+        let c = Config::from_toml("[layout]\nsibling_gap=2\nnest_gap=3").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (2, 3));
+        assert_eq!(c.warnings.len(), 0);
+        let c = Config::from_toml("[layout]\nsibling_gap=99\nnest_gap=-4").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (MAX_GAP, 0));
+        assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+        let c = Config::from_toml("[layout]\nsibling_gap=20\nnest_gap=21").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (20, 20));
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+        let c = Config::from_toml("[layout]\nsibling_gap='lots'\nnest_gap=1.5").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (1, 0));
+        assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn separator_opacity_defaults_clamps_and_rejects() {
+        assert_eq!(Config::default().layout.separator_opacity, 4);
+        let c = Config::from_toml("[layout]\nseparator_opacity=40").unwrap();
+        assert_eq!((c.layout.separator_opacity, c.warnings.len()), (40, 0));
+        let c = Config::from_toml("[layout]\nseparator_opacity=250").unwrap();
+        assert_eq!((c.layout.separator_opacity, c.warnings.len()), (100, 1));
+        let c = Config::from_toml("[layout]\nseparator_opacity=-5").unwrap();
+        assert_eq!((c.layout.separator_opacity, c.warnings.len()), (0, 1));
+        let c = Config::from_toml("[layout]\nseparator_opacity='faint'").unwrap();
+        assert_eq!((c.layout.separator_opacity, c.warnings.len()), (4, 1));
+    }
+
+    #[test]
+    fn separator_key_defaults_to_line_and_rejects_unknown() {
+        assert_eq!(Config::default().layout.separator, Separator::Line);
+        let c = Config::from_toml("[layout]\nseparator='none'").unwrap();
+        assert_eq!(c.layout.separator, Separator::None);
+        let c = Config::from_toml("[layout]\nseparator='dots'").unwrap();
+        assert_eq!(c.layout.separator, Separator::Line);
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
     }
 
     #[test]
