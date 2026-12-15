@@ -8,7 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Spacing between todos: `layout.sibling_gap` (blank rows before each top-level todo) and `layout.nest_gap` (blank rows before each nested todo), both 0 to 20.
+- Spacing between todos: `layout.sibling_gap` (blank rows before each top-level todo) and `layout.nest_gap` (blank rows before each nested todo), both 0 to 20. `layout.separator` (`line` by default, or `none`) draws a thin solid line in the blank rows between top-level todos, in the new `separator` theme color. Every built-in theme sets it; a theme file without it gets a blend of `bg` and `dim`.
 
 ### Changed
 

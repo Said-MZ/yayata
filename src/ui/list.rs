@@ -2,7 +2,7 @@
 use super::{Out, block, cols, fit, width};
 use crate::{
     app::{App, EditKind, INDENT, Target, Viewport},
-    config::DueView,
+    config::{DueView, Separator},
     due,
     model::Todo,
 };
@@ -128,6 +128,20 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
     };
     for (row, line) in view.visible_rows(shown.len() + 1) {
         painter.row(row, rows.y + line);
+        // The line between top-level todos goes in the middle blank row. It is only painted,
+        // never registered as a hit, so a click on it selects nothing.
+        let gap = u16::try_from(view.gap(row)).unwrap_or(0);
+        if app.cfg.layout.separator == Separator::Line
+            && row > view.offset
+            && gap > 0
+            && shown.get(row).is_some_and(|&i| app.spacing_depth(i) == 0)
+        {
+            let y = rows.y + line - gap + (gap - 1) / 2;
+            let x = rows.x + 2;
+            let width = usize::from(rows.width.saturating_sub(4));
+            let style = Style::new().fg(theme.separator).bg(theme.bg);
+            painter.buf.set_string(x, y, "─".repeat(width), style);
+        }
     }
 
     let hidden = view.max_offset(shown.len() + 1);

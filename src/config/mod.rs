@@ -30,6 +30,18 @@ pub struct Layout {
     pub sibling_gap: u16,
     /// Blank rows before a nested todo (around and inside a nested block).
     pub nest_gap: u16,
+    /// Line drawn in the blank rows between top-level todos.
+    pub separator: Separator,
+}
+
+/// What fills the blank rows between top-level todos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Separator {
+    /// A thin solid line, drawn in the theme's `separator` color.
+    #[default]
+    Line,
+    /// Blank rows only.
+    None,
 }
 
 /// Most blank rows `sibling_gap` and `nest_gap` take; larger values are clamped.
@@ -44,6 +56,7 @@ impl Default for Layout {
             padding: 1,
             sibling_gap: 1,
             nest_gap: 0,
+            separator: Separator::Line,
         }
     }
 }
@@ -95,6 +108,7 @@ struct RawLayout {
     padding: Option<u16>,
     sibling_gap: Option<toml::Value>,
     nest_gap: Option<toml::Value>,
+    separator: Option<String>,
 }
 
 impl Default for Config {
@@ -237,8 +251,17 @@ fn build_layout(raw: &RawLayout, warnings: &mut Vec<String>) -> Layout {
             BorderType::Rounded
         }
     };
+    let separator = match raw.separator.as_deref() {
+        None | Some("line") => Separator::Line,
+        Some("none") => Separator::None,
+        Some(other) => {
+            warnings.push(format!("layout.separator '{other}' unknown, using line"));
+            Separator::Line
+        }
+    };
     Layout {
         border,
+        separator,
         show_buttons: raw.show_buttons.unwrap_or(defaults.show_buttons),
         show_help_hint: raw.show_help_hint.unwrap_or(defaults.show_help_hint),
         padding: raw.padding.unwrap_or(defaults.padding).min(4),
@@ -302,6 +325,16 @@ mod tests {
         let c = Config::from_toml("[layout]\nsibling_gap='lots'\nnest_gap=1.5").unwrap();
         assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (1, 0));
         assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn separator_key_defaults_to_line_and_rejects_unknown() {
+        assert_eq!(Config::default().layout.separator, Separator::Line);
+        let c = Config::from_toml("[layout]\nseparator='none'").unwrap();
+        assert_eq!(c.layout.separator, Separator::None);
+        let c = Config::from_toml("[layout]\nseparator='dots'").unwrap();
+        assert_eq!(c.layout.separator, Separator::Line);
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
     }
 
     #[test]

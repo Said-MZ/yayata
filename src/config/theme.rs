@@ -49,11 +49,31 @@ pub struct Theme {
     pub danger: Color,
     pub success: Color,
     pub bar: Color,
+    /// The line between top-level todos. Optional in theme files; derived from `bg` and `dim`.
+    pub separator: Color,
     /// Text color of the priority chip, P0 (index 0) to P7. Optional in theme files (`p0`..`p7`).
     pub priority: [Color; 8],
 }
 
 /// Theme-file and `[colors]` names of the priority colors.
+/// Percent of the way from `bg` to `dim` that the default separator color goes: visible, but
+/// dimmer than the border on most themes.
+const SEPARATOR_MIX: i32 = 30;
+
+/// A subtle separator color for a theme that does not name one.
+fn derive_separator(bg: Color, dim: Color) -> Color {
+    let (Color::Rgb(br, bgr, bb), Color::Rgb(dr, dg, db)) = (bg, dim) else {
+        return dim;
+    };
+    let mix = |from: u8, to: u8| {
+        let (from, to) = (i32::from(from), i32::from(to));
+        // a blend of two u8 values stays in 0..=255
+        u8::try_from((from + ((to - from) * SEPARATOR_MIX + 50).div_euclid(100)).clamp(0, 255))
+            .unwrap_or(0)
+    };
+    Color::Rgb(mix(br, dr), mix(bgr, dg), mix(bb, db))
+}
+
 const PRIORITY_KEYS: [&str; 8] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
 
 /// Urgent to calm: red, orange-red, orange, yellow, green, blue. Two sets, so the chip reads on
@@ -168,6 +188,12 @@ impl Theme {
             danger: color("danger")?,
             success: color("success")?,
             bar: color("bar")?,
+            separator: Color::Reset,
+        };
+        theme.separator = match color("separator") {
+            Ok(set) => set,
+            Err(ThemeError::MissingKey { .. }) => derive_separator(theme.bg, theme.dim),
+            Err(e) => return Err(e),
         };
         theme.priority = default_priority(theme.bg, theme.dim);
         for (level, key) in PRIORITY_KEYS.into_iter().enumerate() {
@@ -201,6 +227,7 @@ impl Theme {
             "danger" => &mut self.danger,
             "success" => &mut self.success,
             "bar" => &mut self.bar,
+            "separator" => &mut self.separator,
             _ => {
                 let Some(level) = PRIORITY_KEYS.iter().position(|&k| k == name) else {
                     return false;
@@ -346,13 +373,53 @@ mod tests {
         let mut theme = Theme::default();
         let red = Color::Rgb(255, 0, 0);
         for name in [
-            "bg", "fg", "dim", "accent", "accent2", "done", "select", "hover", "border", "danger",
-            "success", "bar",
+            "bg",
+            "fg",
+            "dim",
+            "accent",
+            "accent2",
+            "done",
+            "select",
+            "hover",
+            "border",
+            "danger",
+            "success",
+            "bar",
+            "separator",
         ] {
             assert!(theme.set(name, red), "{name}");
         }
         assert_eq!((theme.bg, theme.bar, theme.danger), (red, red, red));
         assert!(!theme.set("nope", red));
+    }
+
+    #[test]
+    fn separator_is_derived_when_a_theme_file_has_none() {
+        let text = theme_text("", "#000000").replace("dim = \"#000000\"", "dim = \"#646464\"");
+        let theme = Theme::parse("t.toml", &text).unwrap();
+        assert_eq!(theme.separator, Color::Rgb(30, 30, 30));
+        let named = format!("{text}separator = \"#010203\"\n");
+        assert_eq!(
+            Theme::parse("t.toml", &named).unwrap().separator,
+            Color::Rgb(1, 2, 3)
+        );
+        let bad = format!("{text}separator = \"nope\"\n");
+        assert!(matches!(
+            Theme::parse("t.toml", &bad),
+            Err(ThemeError::BadColor { .. })
+        ));
+    }
+
+    #[test]
+    fn every_builtin_separator_is_subtle_and_distinct() {
+        for name in THEMES {
+            let t = Theme::builtin(name).unwrap();
+            let ratio = contrast(t.separator, t.bg);
+            assert!((1.25..=1.7).contains(&ratio), "{name}: {ratio:.2}");
+            for other in [t.bg, t.select, t.hover] {
+                assert_ne!(t.separator, other, "{name}");
+            }
+        }
     }
 
     #[test]

@@ -609,21 +609,24 @@ impl App {
         self.store.lists[self.list].visible(self.lifted())
     }
 
+    /// Depth that decides the blank rows before todo `i`. A dragged todo keeps the spacing of
+    /// its start depth, so it does not jump under the pointer when the drag changes its depth.
+    #[must_use]
+    pub fn spacing_depth(&self, i: usize) -> usize {
+        match self.drag {
+            Some(d) if self.lifted() == Some(i) => d.start_depth,
+            _ => self.store.lists[self.list].items[i].depth,
+        }
+    }
+
     /// Blank lines before each row: `sibling_gap` before a top-level row (and the add row),
     /// `nest_gap` before a nested one, none before the first.
     #[must_use]
     pub fn row_gaps(&self) -> Vec<u16> {
-        let list = &self.store.lists[self.list];
         let layout = &self.cfg.layout;
         let shown = self.visible();
-        // a dragged todo keeps the spacing of its start depth, so it does not jump under the
-        // pointer each time the drag changes its depth
-        let depth_of = |i: usize| match self.drag {
-            Some(d) if self.lifted() == Some(i) => d.start_depth,
-            _ => list.items[i].depth,
-        };
         (0..=shown.len())
-            .map(|row| match shown.get(row).map(|&i| depth_of(i)) {
+            .map(|row| match shown.get(row).map(|&i| self.spacing_depth(i)) {
                 _ if row == 0 => 0,
                 Some(depth) if depth > 0 => layout.nest_gap,
                 _ => layout.sibling_gap,

@@ -2711,3 +2711,83 @@ fn a_gap_taller_than_the_viewport_shows_one_row_at_a_time_and_clicks_land() {
         h.key(KeyCode::Char('j'));
     }
 }
+
+// ---- separator line ----
+
+fn line_rows(h: &H) -> Vec<u16> {
+    let buf = h.term.backend().buffer();
+    (0..buf.area.height)
+        .filter(|&y| {
+            (0..buf.area.width)
+                .any(|x| buf[(x, y)].symbol() == "─" && buf[(x, y)].fg == h.app.cfg.theme.separator)
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_fills_the_blank_row_between_top_level_todos_only() {
+    let mut h = harness_cfg(&["a", "b", "c", "d"], Config::default());
+    h.app.store.lists[0].items[1].depth = 1;
+    h.app.store.lists[0].items[2].depth = 1;
+    h.draw();
+    let y: Vec<u16> = (0..4).map(|i| y_of(&h, i)).collect();
+    assert_eq!(
+        line_rows(&h),
+        [y[2] + 1],
+        "one line, before the second top-level todo"
+    );
+    let tui = h.app.hits.at(40, y[2] + 1);
+    assert_eq!(tui, None, "the line is not clickable");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), (40, y[2] + 1));
+    assert_eq!(h.app.sel, 0, "a click on the line selects nothing");
+}
+
+#[test]
+fn separator_none_and_nest_gap_rows_stay_blank() {
+    let mut h = harness_cfg(
+        &["a", "b", "c"],
+        Config::from_toml("[layout]\nseparator = 'none'").unwrap(),
+    );
+    assert_eq!(line_rows(&h), Vec::<u16>::new());
+    h.app.cfg = Config::from_toml("[layout]\nnest_gap = 2\nsibling_gap = 0").unwrap();
+    h.app.store.lists[0].items[1].depth = 1;
+    h.draw();
+    assert_eq!(
+        line_rows(&h),
+        Vec::<u16>::new(),
+        "nested gap rows have no line"
+    );
+}
+
+#[test]
+fn the_line_sits_in_the_middle_of_a_taller_gap_and_scrolls_with_the_rows() {
+    let mut h = harness_cfg(
+        &["a", "b", "c"],
+        Config::from_toml("[layout]\nsibling_gap = 3").unwrap(),
+    );
+    let (ya, yb) = (y_of(&h, 0), y_of(&h, 1));
+    assert!(line_rows(&h).contains(&(yb - 2)), "middle of 3 blank rows");
+    assert_eq!(yb - ya, 4);
+    h.term = Terminal::new(TestBackend::new(90, 13)).unwrap();
+    h.app.view.offset = 1;
+    h.draw();
+    assert_eq!(h.app.view.offset, 1);
+    assert_eq!(y_of(&h, 1), h.app.view.rows.y, "row 1 is first");
+    assert_eq!(
+        line_rows(&h),
+        [y_of(&h, 2) - 2],
+        "no line above the first shown row"
+    );
+}
+
+#[test]
+fn every_theme_draws_its_own_separator_color() {
+    for name in yayata::config::THEMES {
+        let mut h = harness_cfg(
+            &["a", "b"],
+            Config::from_toml(&format!("theme = '{name}'")).unwrap(),
+        );
+        h.draw();
+        assert_eq!(line_rows(&h).len(), 1, "{name}");
+    }
+}
