@@ -55,7 +55,6 @@ pub struct Theme {
     pub priority: [Color; 8],
 }
 
-/// Theme-file and `[colors]` names of the priority colors.
 /// Percent of the way from `bg` to `dim` that the default separator color goes: visible, but
 /// dimmer than the border on most themes.
 const SEPARATOR_MIX: i32 = 30;
@@ -74,6 +73,7 @@ fn derive_separator(bg: Color, dim: Color) -> Color {
     Color::Rgb(mix(br, dr), mix(bgr, dg), mix(bb, db))
 }
 
+/// Theme-file and `[colors]` names of the priority colors.
 const PRIORITY_KEYS: [&str; 8] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
 
 /// Urgent to calm: red, orange-red, orange, yellow, green, blue. Two sets, so the chip reads on

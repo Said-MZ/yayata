@@ -2791,3 +2791,39 @@ fn every_theme_draws_its_own_separator_color() {
         assert_eq!(line_rows(&h).len(), 1, "{name}");
     }
 }
+
+#[test]
+fn the_lifted_todo_keeps_its_line_while_a_drag_nests_it() {
+    let mut h = harness_cfg(&["a", "b", "c"], Config::default());
+    h.draw();
+    let from = h.at(Target::Handle(2));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    for dx in [4, 8, 8] {
+        h.mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            (from.0 + dx, from.1),
+        );
+    }
+    assert!(
+        h.app.store.lists[0].items[2].depth > 0,
+        "nested by the drag"
+    );
+    assert_eq!(
+        line_rows(&h),
+        [y_of(&h, 1) - 1, y_of(&h, 2) - 1],
+        "lines stay where the start depth put them"
+    );
+}
+
+#[test]
+fn a_colors_separator_override_paints_the_line() {
+    let cfg = Config::from_toml("[colors]\nseparator = '#ff0000'").unwrap();
+    assert_eq!(cfg.warnings.len(), 0);
+    let mut h = harness_cfg(&["a", "b"], cfg);
+    h.draw();
+    assert_eq!(line_rows(&h).len(), 1);
+    assert_eq!(
+        h.app.cfg.theme.separator,
+        ratatui::style::Color::Rgb(255, 0, 0)
+    );
+}
