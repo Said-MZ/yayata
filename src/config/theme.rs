@@ -433,10 +433,10 @@ mod tests {
     fn every_theme_shows_a_faint_line_at_the_default_opacity() {
         for name in THEMES {
             let t = Theme::builtin(name).unwrap();
-            let ratio = contrast(t.separator(8, true), t.bg);
-            assert!((1.1..=1.3).contains(&ratio), "{name}: {ratio:.2}");
-            assert_ne!(t.separator(8, true), t.select, "{name}");
-            assert_ne!(t.separator(8, true), t.hover, "{name}");
+            let ratio = contrast(t.separator(4, true), t.bg);
+            assert!((1.04..=1.2).contains(&ratio), "{name}: {ratio:.2}");
+            assert_ne!(t.separator(4, true), t.select, "{name}");
+            assert_ne!(t.separator(4, true), t.hover, "{name}");
         }
     }
 
@@ -468,7 +468,7 @@ mod tests {
     fn without_truecolor_the_line_is_an_indexed_color_unlike_the_background() {
         for name in THEMES {
             let t = Theme::builtin(name).unwrap();
-            for opacity in [3, 8, 40] {
+            for opacity in [2, 4, 40] {
                 let Color::Indexed(line) = t.separator(opacity, false) else {
                     panic!("{name}: not indexed")
                 };

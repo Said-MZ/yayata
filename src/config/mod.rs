@@ -60,7 +60,7 @@ impl Default for Layout {
             sibling_gap: 1,
             nest_gap: 0,
             separator: Separator::Line,
-            separator_opacity: 8,
+            separator_opacity: 4,
         }
     }
 }
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn separator_opacity_defaults_clamps_and_rejects() {
-        assert_eq!(Config::default().layout.separator_opacity, 8);
+        assert_eq!(Config::default().layout.separator_opacity, 4);
         let c = Config::from_toml("[layout]\nseparator_opacity=40").unwrap();
         assert_eq!((c.layout.separator_opacity, c.warnings.len()), (40, 0));
         let c = Config::from_toml("[layout]\nseparator_opacity=250").unwrap();
@@ -354,7 +354,7 @@ mod tests {
         let c = Config::from_toml("[layout]\nseparator_opacity=-5").unwrap();
         assert_eq!((c.layout.separator_opacity, c.warnings.len()), (0, 1));
         let c = Config::from_toml("[layout]\nseparator_opacity='faint'").unwrap();
-        assert_eq!((c.layout.separator_opacity, c.warnings.len()), (8, 1));
+        assert_eq!((c.layout.separator_opacity, c.warnings.len()), (4, 1));
     }
 
     #[test]

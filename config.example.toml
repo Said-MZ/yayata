@@ -40,7 +40,7 @@ padding = 1           # horizontal padding inside the todo list (0-4)
 sibling_gap = 1       # blank rows before each top-level todo (0-20)
 nest_gap = 0          # blank rows before each nested todo: around and inside a nested group (0-20)
 separator = "line"    # line | none: a thin line in the blank rows between top-level todos
-separator_opacity = 8 # line strength in percent: bg blended toward fg (0-100)
+separator_opacity = 4 # line strength in percent: bg blended toward fg (0-100)
 
 # Listing an action replaces its default keys. Syntax: "j", "G", "ctrl+r", "alt+up",
 # "space", "enter", "esc", "tab", "backtab", "delete", "home", "end", "shift+j".
