@@ -30,14 +30,10 @@ pub fn draw(buf: &mut Buffer, app: &App, view: &Viewport, out: &mut Out) {
     let theme = app.cfg.theme;
     let rows = view.rows;
     // a row that is folded away or scrolled off has no place to draw the picker
-    let Some(line) = app
-        .row_of(i)
-        .and_then(|row| row.checked_sub(view.offset))
-        .filter(|&line| line < usize::from(rows.height))
-    else {
+    let Some(line) = app.row_of(i).and_then(|row| view.line_of(row)) else {
         return;
     };
-    let y = rows.y + u16::try_from(line).unwrap_or(0);
+    let y = rows.y + line;
     let row = Rect::new(rows.x, y, rows.width, 1);
     for x in row.left()..row.right() {
         buf[(x, y)].reset();

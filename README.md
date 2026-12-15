@@ -95,11 +95,15 @@ delete = "󰆴"                  # override single icons
 border = "double"             # rounded | plain | double | thick
 show_buttons = true
 padding = 2
+sibling_gap = 1               # blank rows between top-level todos (0-3, default 1)
+nest_gap = 0                  # blank rows around and inside nested groups (0-3, default 0)
 
 [keys]                        # an entry replaces the default keys of that action
 quit = ["q", "ctrl+q"]
 down = ["j", "down", "n"]
 ```
+
+Spacing: `sibling_gap` is the number of blank rows before every top-level todo, so it separates top-level todos and ends a nested group. `nest_gap` is the number of blank rows before every nested todo, so it sets the space between a parent and its children and between the children. Values above 3 are cut to 3, a negative value becomes 0, and a value that is not a whole number keeps the default, each with a warning in the status line. Mouse clicks only hit the todo rows, never the blank rows. There is no settings screen in the app, so these two keys live in the config file only.
 
 Custom themes: drop a file such as `~/.config/yayata/themes/mytheme.toml` (or `$YAYATA_THEMES`) with the twelve color keys below, each as `"#rrggbb"` (and optionally `p0` ... `p7` for the priority chips), then set `theme = "mytheme"`. Copy one of the [built-in themes](themes) as a start. A missing or bad key shows a warning naming the file and key. The `t` key cycles the built-in themes only.
 

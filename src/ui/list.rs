@@ -126,15 +126,11 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
         geom: Geometry::new(app, rows),
         out,
     };
-    for line in 0..rows.height {
-        let row = view.offset + usize::from(line);
-        if row > shown.len() {
-            break;
-        }
+    for (row, line) in view.visible_rows(shown.len() + 1) {
         painter.row(row, rows.y + line);
     }
 
-    let hidden = (shown.len() + 1).saturating_sub(usize::from(rows.height));
+    let hidden = view.max_offset(shown.len() + 1);
     if hidden > 0 {
         let mut state = ScrollbarState::new(hidden + 1).position(view.offset);
         let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)

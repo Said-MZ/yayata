@@ -111,12 +111,14 @@ impl Flash {
 }
 
 /// Which part of the todo list is on screen.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Viewport {
     /// Screen rect of the rows (set by `ui` every frame).
     pub rows: Rect,
     /// First visible row (todos, then the "add" row).
     pub offset: usize,
+    /// Blank screen lines before each row (todos, then the "add" row); a missing entry is 0.
+    pub gaps: Vec<u16>,
 }
 
 impl Viewport {
@@ -124,20 +126,65 @@ impl Viewport {
         usize::from(self.rows.height).max(1)
     }
 
+    /// Blank lines drawn before `row`.
+    #[must_use]
+    pub fn gap(&self, row: usize) -> usize {
+        self.gaps.get(row).map_or(0, |&g| usize::from(g))
+    }
+
+    /// Screen lines from the top of row `from` to the bottom of row `to`.
+    fn span(&self, from: usize, to: usize) -> usize {
+        (from..=to)
+            .map(|r| 1 + if r > from { self.gap(r) } else { 0 })
+            .sum()
+    }
+
     /// Scroll just enough to show `row`.
     fn show_row(&mut self, row: usize) {
         if row < self.offset {
             self.offset = row;
-        } else if row >= self.offset + self.height() {
-            self.offset = row + 1 - self.height();
+        } else {
+            while self.offset < row && self.span(self.offset, row) > self.height() {
+                self.offset += 1;
+            }
         }
+    }
+
+    /// Largest offset that still fills the viewport with the last of `total` rows at the bottom.
+    #[must_use]
+    pub fn max_offset(&self, total: usize) -> usize {
+        let last = total.saturating_sub(1);
+        (0..last)
+            .find(|&o| self.span(o, last) <= self.height())
+            .unwrap_or(last)
     }
 
     /// Keep the offset valid for `total` rows (after a resize or delete).
     pub fn clamp_offset(&mut self, total: usize) {
-        self.offset = self
-            .offset
-            .min(total.saturating_sub(usize::from(self.rows.height)));
+        self.offset = self.offset.min(self.max_offset(total));
+    }
+
+    /// Screen line (from the top of the rows) of row `row`, if it is fully on screen.
+    #[must_use]
+    pub fn line_of(&self, row: usize) -> Option<u16> {
+        let line = self.span(self.offset, row).checked_sub(1)?;
+        (row >= self.offset && line < self.height()).then(|| u16::try_from(line).unwrap_or(0))
+    }
+
+    /// Rows of `total` visible from the offset, with the screen line each one starts on.
+    pub fn visible_rows(&self, total: usize) -> impl Iterator<Item = (usize, u16)> {
+        let mut line = 0;
+        (self.offset..total)
+            .map(move |row| {
+                line += if row > self.offset {
+                    self.gap(row) + 1
+                } else {
+                    1
+                };
+                (row, line - 1)
+            })
+            .take_while(|&(_, line)| line < self.height())
+            .map(|(row, line)| (row, u16::try_from(line).unwrap_or(0)))
     }
 
     fn scroll_up(&mut self, step: usize, total: usize) {
@@ -154,17 +201,24 @@ impl Viewport {
     fn autoscroll(&mut self, y: u16, todos: usize) {
         if y < self.rows.y {
             self.offset = self.offset.saturating_sub(1);
-        } else if y >= self.rows.bottom() && self.offset + usize::from(self.rows.height) <= todos {
+        } else if y >= self.rows.bottom() && self.span(self.offset, todos) > self.height() {
             self.offset += 1;
         }
     }
 
-    /// Row index under screen line `y`, clamped into the viewport.
+    /// Row index under screen line `y`, clamped into the viewport; a blank line belongs to the
+    /// row above it.
     fn row_at(&self, y: u16) -> usize {
-        let line = y
-            .saturating_sub(self.rows.y)
-            .min(self.rows.height.saturating_sub(1));
-        self.offset + usize::from(line)
+        let line = usize::from(
+            y.saturating_sub(self.rows.y)
+                .min(self.rows.height.saturating_sub(1)),
+        );
+        let last = self.gaps.len().saturating_sub(1).max(self.offset);
+        let mut row = self.offset;
+        while row < last && self.span(self.offset, row + 1) - 1 <= line {
+            row += 1;
+        }
+        row
     }
 
     fn is_outside(&self, y: u16) -> bool {
@@ -399,7 +453,7 @@ impl App {
         {
             self.sel = i;
             if let Some(row) = self.row_of(i) {
-                self.view.show_row(row); // the todo may have moved off screen
+                self.show_row(row); // the todo may have moved off screen
             }
         }
         result
@@ -550,6 +604,28 @@ impl App {
         self.store.lists[self.list].visible(self.lifted())
     }
 
+    /// Blank lines before each row: `sibling_gap` before a top-level row (and the add row),
+    /// `nest_gap` before a nested one, none before the first.
+    #[must_use]
+    pub fn row_gaps(&self) -> Vec<u16> {
+        let list = &self.store.lists[self.list];
+        let layout = &self.cfg.layout;
+        let shown = self.visible();
+        (0..=shown.len())
+            .map(|row| match shown.get(row).map(|&i| list.items[i].depth) {
+                _ if row == 0 => 0,
+                Some(depth) if depth > 0 => layout.nest_gap,
+                _ => layout.sibling_gap,
+            })
+            .collect()
+    }
+
+    /// Scroll just enough to show `row`.
+    fn show_row(&mut self, row: usize) {
+        self.view.gaps = self.row_gaps();
+        self.view.show_row(row);
+    }
+
     /// Screen row of a todo (rows count only the todos on screen).
     #[must_use]
     pub fn row_of(&self, todo: usize) -> Option<usize> {
@@ -580,7 +656,7 @@ impl App {
             self.sel = shown;
         }
         if let Some(row) = self.row_of(self.sel) {
-            self.view.show_row(row);
+            self.show_row(row);
         }
     }
 
@@ -629,11 +705,11 @@ impl App {
         if let Some(text) = text {
             self.edit = Some(Edit::new(kind, text));
             if kind == EditKind::NewTodo {
-                self.view.show_row(self.visible().len()); // the add row is where typing happens
+                self.show_row(self.visible().len()); // the add row is where typing happens
             } else if let EditKind::Due(i) = kind
                 && let Some(row) = self.row_of(i)
             {
-                self.view.show_row(row); // the prompt is drawn over the todo's row
+                self.show_row(row); // the prompt is drawn over the todo's row
             }
         }
     }
@@ -658,7 +734,7 @@ impl App {
                 .inspect(|&i| {
                     self.sel = i;
                     if let Some(row) = self.row_of(i) {
-                        self.view.show_row(row + 1); // keep the add row visible below it
+                        self.show_row(row + 1); // keep the add row visible below it
                     }
                 })
                 .is_some(),
@@ -947,5 +1023,53 @@ mod tests {
         ));
         assert!(saver.is_dirty(&store), "still unsaved, so quit warns");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod viewport_tests {
+    use super::*;
+
+    fn view(height: u16, gaps: &[u16]) -> Viewport {
+        Viewport {
+            rows: Rect::new(0, 5, 20, height),
+            offset: 0,
+            gaps: gaps.to_vec(),
+        }
+    }
+
+    #[test]
+    fn rows_start_after_their_gaps() {
+        let v = view(10, &[0, 1, 0, 2]);
+        let lines: Vec<_> = v.visible_rows(4).collect();
+        assert_eq!(lines, [(0, 0), (1, 2), (2, 3), (3, 6)]);
+        assert_eq!(v.line_of(3), Some(6));
+    }
+
+    #[test]
+    fn rows_that_do_not_fit_are_dropped() {
+        let v = view(4, &[0, 1, 1, 1]);
+        assert_eq!(v.visible_rows(4).count(), 2);
+        assert_eq!(v.line_of(2), None);
+    }
+
+    #[test]
+    fn row_at_gives_blank_lines_to_the_row_above() {
+        let v = view(10, &[0, 2, 0]);
+        let rows: Vec<_> = (5..9).map(|y| v.row_at(y)).collect();
+        assert_eq!(rows, [0, 0, 0, 1]);
+        assert_eq!(v.row_at(500), 2, "clamped to the last row");
+    }
+
+    #[test]
+    fn show_row_and_clamp_use_screen_lines() {
+        let mut v = view(5, &[0, 1, 1, 1, 1]);
+        v.show_row(4); // rows 2..=4 need 5 lines
+        assert_eq!(v.offset, 2);
+        v.show_row(0);
+        assert_eq!(v.offset, 0);
+        v.offset = 4;
+        v.clamp_offset(5);
+        assert_eq!(v.offset, 2, "last page ends on the last row");
     }
 }

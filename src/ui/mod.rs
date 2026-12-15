@@ -102,7 +102,7 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
             area,
         );
         return Feedback {
-            view: app.view,
+            view: app.view.clone(),
             hits: HitMap::default(),
             edit_pos: None,
         };
@@ -118,7 +118,8 @@ pub fn draw(frame: &mut Frame, app: &App) -> Feedback {
     .areas(area);
 
     // The viewport is measured first because the rows are drawn from it.
-    let mut view = app.view;
+    let mut view = app.view.clone();
+    view.gaps = app.row_gaps();
     view.rows = list::rows_area(app, list_area);
     view.clamp_offset(app.visible().len() + 1);
 

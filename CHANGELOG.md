@@ -6,6 +6,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Spacing between todos: `layout.sibling_gap` (blank rows before each top-level todo) and `layout.nest_gap` (blank rows before each nested todo), both 0 to 3.
+
+### Changed
+
+- Top-level todos now have one blank row between them by default. Set `sibling_gap = 0` for the old look. Nested todos look the same as before.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

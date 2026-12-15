@@ -26,7 +26,14 @@ pub struct Layout {
     pub show_buttons: bool,
     pub show_help_hint: bool,
     pub padding: u16,
+    /// Blank rows before a top-level todo (between top-level todos and after a nested block).
+    pub sibling_gap: u16,
+    /// Blank rows before a nested todo (around and inside a nested block).
+    pub nest_gap: u16,
 }
+
+/// Most blank rows `sibling_gap` and `nest_gap` take; larger values are clamped.
+pub const MAX_GAP: u16 = 3;
 
 impl Default for Layout {
     fn default() -> Self {
@@ -35,6 +42,8 @@ impl Default for Layout {
             show_buttons: true,
             show_help_hint: true,
             padding: 1,
+            sibling_gap: 1,
+            nest_gap: 0,
         }
     }
 }
@@ -84,6 +93,8 @@ struct RawLayout {
     show_buttons: Option<bool>,
     show_help_hint: Option<bool>,
     padding: Option<u16>,
+    sibling_gap: Option<toml::Value>,
+    nest_gap: Option<toml::Value>,
 }
 
 impl Default for Config {
@@ -231,7 +242,35 @@ fn build_layout(raw: &RawLayout, warnings: &mut Vec<String>) -> Layout {
         show_buttons: raw.show_buttons.unwrap_or(defaults.show_buttons),
         show_help_hint: raw.show_help_hint.unwrap_or(defaults.show_help_hint),
         padding: raw.padding.unwrap_or(defaults.padding).min(4),
+        sibling_gap: gap(
+            "sibling_gap",
+            raw.sibling_gap.as_ref(),
+            defaults.sibling_gap,
+            warnings,
+        ),
+        nest_gap: gap(
+            "nest_gap",
+            raw.nest_gap.as_ref(),
+            defaults.nest_gap,
+            warnings,
+        ),
     }
+}
+
+/// A blank-row count: a non-integer keeps the default, a number out of range is clamped.
+fn gap(key: &str, value: Option<&toml::Value>, default: u16, warnings: &mut Vec<String>) -> u16 {
+    let Some(value) = value else { return default };
+    let Some(n) = value.as_integer() else {
+        warnings.push(format!(
+            "layout.{key} must be a whole number, using {default}"
+        ));
+        return default;
+    };
+    let clamped = n.clamp(0, i64::from(MAX_GAP));
+    if clamped != n {
+        warnings.push(format!("layout.{key} {n} is out of range, using {clamped}"));
+    }
+    u16::try_from(clamped).unwrap_or(default)
 }
 
 #[cfg(test)]
@@ -245,6 +284,21 @@ mod tests {
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
         assert_eq!(c.theme_name, "tokyonight");
         assert_eq!(c.layout, Layout::default());
+    }
+
+    #[test]
+    fn gaps_default_clamp_and_reject() {
+        let c = Config::from_toml("").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (1, 0));
+        let c = Config::from_toml("[layout]\nsibling_gap=2\nnest_gap=3").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (2, 3));
+        assert_eq!(c.warnings.len(), 0);
+        let c = Config::from_toml("[layout]\nsibling_gap=99\nnest_gap=-4").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (3, 0));
+        assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+        let c = Config::from_toml("[layout]\nsibling_gap='lots'\nnest_gap=1.5").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (1, 0));
+        assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
     }
 
     #[test]
