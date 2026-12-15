@@ -53,7 +53,6 @@ pub struct Theme {
     pub priority: [Color; 8],
 }
 
-/// Theme-file and `[colors]` names of the priority colors.
 /// Whether the terminal shows 24-bit colors (`COLORTERM=truecolor` or `24bit`), read once.
 #[must_use]
 pub fn truecolor() -> bool {
@@ -89,6 +88,7 @@ fn nearest_256(want: (u8, u8, u8), not: u8) -> u8 {
         .unwrap_or(not)
 }
 
+/// Theme-file and `[colors]` names of the priority colors.
 const PRIORITY_KEYS: [&str; 8] = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
 
 /// Urgent to calm: red, orange-red, orange, yellow, green, blue. Two sets, so the chip reads on
@@ -228,6 +228,9 @@ impl Theme {
         let (Color::Rgb(br, bg, bb), Color::Rgb(fr, fg, fb)) = (self.bg, self.fg) else {
             return self.dim;
         };
+        if opacity == 0 {
+            return self.bg; // fully transparent, even where only the nearest 256-color exists
+        }
         let pct = i32::from(opacity.min(100));
         let mix = |from: u8, to: u8| {
             let (from, to) = (i32::from(from), i32::from(to));
@@ -435,6 +438,30 @@ mod tests {
             assert_ne!(t.separator(8, true), t.select, "{name}");
             assert_ne!(t.separator(8, true), t.hover, "{name}");
         }
+    }
+
+    #[test]
+    fn xterm_palette_corners() {
+        assert_eq!(xterm_rgb(16), (0, 0, 0));
+        assert_eq!(xterm_rgb(231), (255, 255, 255));
+        assert_eq!(xterm_rgb(232), (8, 8, 8));
+        assert_eq!(xterm_rgb(255), (238, 238, 238));
+    }
+
+    #[test]
+    fn zero_opacity_hides_the_line_and_full_opacity_is_near_fg_without_truecolor() {
+        let theme = Theme::default();
+        assert_eq!(theme.separator(0, false), theme.bg);
+        let Color::Indexed(index) = theme.separator(100, false) else {
+            panic!("not indexed")
+        };
+        let Color::Rgb(red, green, blue) = theme.fg else {
+            panic!("not rgb")
+        };
+        let want = (red, green, blue);
+        assert!(
+            (16..=255).all(|j| distance(xterm_rgb(index), want) <= distance(xterm_rgb(j), want))
+        );
     }
 
     #[test]
