@@ -616,8 +616,14 @@ impl App {
         let list = &self.store.lists[self.list];
         let layout = &self.cfg.layout;
         let shown = self.visible();
+        // a dragged todo keeps the spacing of its start depth, so it does not jump under the
+        // pointer each time the drag changes its depth
+        let depth_of = |i: usize| match self.drag {
+            Some(d) if self.lifted() == Some(i) => d.start_depth,
+            _ => list.items[i].depth,
+        };
         (0..=shown.len())
-            .map(|row| match shown.get(row).map(|&i| list.items[i].depth) {
+            .map(|row| match shown.get(row).map(|&i| depth_of(i)) {
                 _ if row == 0 => 0,
                 Some(depth) if depth > 0 => layout.nest_gap,
                 _ => layout.sibling_gap,

@@ -2668,3 +2668,42 @@ fn spacing_scrolls_by_screen_lines() {
         "add row sits at the bottom"
     );
 }
+
+#[test]
+fn a_dragged_todo_keeps_its_line_when_the_drag_changes_its_depth() {
+    let mut h = harness_cfg(&["a", "b", "c"], Config::default());
+    h.app.store.lists[0].items[1].depth = 1;
+    h.draw();
+    let from = h.at(Target::Handle(2));
+    let y = from.1;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), from);
+    for dx in [4, 8, 8] {
+        h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0 + dx, y));
+    }
+    assert!(
+        h.app.store.lists[0].items[2].depth > 1,
+        "the drag nested it"
+    );
+    assert_eq!(
+        h.at(Target::Handle(2)).1,
+        y,
+        "same line while its depth changed"
+    );
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), (from.0, y));
+    assert_eq!(h.at(Target::Handle(2)).1, y, "and when it comes back");
+}
+
+#[test]
+fn big_gaps_clamp_to_twenty_and_still_scroll() {
+    let cfg = Config::from_toml("[layout]\nsibling_gap = 500").unwrap();
+    assert_eq!(cfg.layout.sibling_gap, 20);
+    let mut h = harness_cfg(&["a", "b", "c"], cfg);
+    let x = h.at(Target::Text(0)).0;
+    h.key(KeyCode::Char('G'));
+    assert!(h.app.hits.iter().any(|(_, t)| *t == Target::AddRow) || h.app.view.offset > 0);
+    h.mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        (x, h.at(Target::Text(2)).1),
+    );
+    assert_eq!(h.app.sel, 2);
+}

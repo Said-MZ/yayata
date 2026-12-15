@@ -8,7 +8,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- Spacing between todos: `layout.sibling_gap` (blank rows before each top-level todo) and `layout.nest_gap` (blank rows before each nested todo), both 0 to 3.
+- Spacing between todos: `layout.sibling_gap` (blank rows before each top-level todo) and `layout.nest_gap` (blank rows before each nested todo), both 0 to 20.
 
 ### Changed
 

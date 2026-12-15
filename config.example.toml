@@ -37,8 +37,8 @@ border = "rounded"    # rounded | plain | double | thick
 show_buttons = true   # clickable Add/Undo/Redo/Theme/Help/Quit bar at the bottom
 show_help_hint = true # mouse tips on the button bar
 padding = 1           # horizontal padding inside the todo list (0-4)
-sibling_gap = 1       # blank rows before each top-level todo (0-3)
-nest_gap = 0          # blank rows before each nested todo: around and inside a nested group (0-3)
+sibling_gap = 1       # blank rows before each top-level todo (0-20)
+nest_gap = 0          # blank rows before each nested todo: around and inside a nested group (0-20)
 
 # Listing an action replaces its default keys. Syntax: "j", "G", "ctrl+r", "alt+up",
 # "space", "enter", "esc", "tab", "backtab", "delete", "home", "end", "shift+j".

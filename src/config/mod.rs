@@ -33,7 +33,7 @@ pub struct Layout {
 }
 
 /// Most blank rows `sibling_gap` and `nest_gap` take; larger values are clamped.
-pub const MAX_GAP: u16 = 3;
+pub const MAX_GAP: u16 = 20;
 
 impl Default for Layout {
     fn default() -> Self {
@@ -294,8 +294,11 @@ mod tests {
         assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (2, 3));
         assert_eq!(c.warnings.len(), 0);
         let c = Config::from_toml("[layout]\nsibling_gap=99\nnest_gap=-4").unwrap();
-        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (3, 0));
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (MAX_GAP, 0));
         assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+        let c = Config::from_toml("[layout]\nsibling_gap=20\nnest_gap=21").unwrap();
+        assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (20, 20));
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
         let c = Config::from_toml("[layout]\nsibling_gap='lots'\nnest_gap=1.5").unwrap();
         assert_eq!((c.layout.sibling_gap, c.layout.nest_gap), (1, 0));
         assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
