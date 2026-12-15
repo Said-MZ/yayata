@@ -131,6 +131,7 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
         // The line between top-level todos goes in the middle blank row. It is only painted,
         // never registered as a hit, so a click on it selects nothing.
         let gap = u16::try_from(view.gap(row)).unwrap_or(0);
+        let sep = theme.separator(app.cfg.layout.separator_opacity, crate::config::truecolor());
         if app.cfg.layout.separator == Separator::Line
             && row > view.offset
             && gap > 0
@@ -139,7 +140,7 @@ pub fn draw(frame: &mut Frame, app: &App, view: &Viewport, area: Rect, out: &mut
             let y = rows.y + line - gap + (gap - 1) / 2;
             let x = rows.x + 2;
             let width = usize::from(rows.width.saturating_sub(4));
-            let style = Style::new().fg(theme.separator).bg(theme.bg);
+            let style = Style::new().fg(sep).bg(theme.bg);
             painter.buf.set_string(x, y, "─".repeat(width), style);
         }
     }

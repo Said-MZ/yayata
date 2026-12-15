@@ -2715,11 +2715,14 @@ fn a_gap_taller_than_the_viewport_shows_one_row_at_a_time_and_clicks_land() {
 // ---- separator line ----
 
 fn line_rows(h: &H) -> Vec<u16> {
+    let line = h.app.cfg.theme.separator(
+        h.app.cfg.layout.separator_opacity,
+        yayata::config::truecolor(),
+    );
     let buf = h.term.backend().buffer();
     (0..buf.area.height)
         .filter(|&y| {
-            (0..buf.area.width)
-                .any(|x| buf[(x, y)].symbol() == "─" && buf[(x, y)].fg == h.app.cfg.theme.separator)
+            (0..buf.area.width).any(|x| buf[(x, y)].symbol() == "─" && buf[(x, y)].fg == line)
         })
         .collect()
 }
@@ -2816,14 +2819,15 @@ fn the_lifted_todo_keeps_its_line_while_a_drag_nests_it() {
 }
 
 #[test]
-fn a_colors_separator_override_paints_the_line() {
-    let cfg = Config::from_toml("[colors]\nseparator = '#ff0000'").unwrap();
-    assert_eq!(cfg.warnings.len(), 0);
+fn separator_opacity_sets_the_line_color() {
+    let cfg = Config::from_toml("[layout]\nseparator_opacity = 100").unwrap();
     let mut h = harness_cfg(&["a", "b"], cfg);
     h.draw();
     assert_eq!(line_rows(&h).len(), 1);
+    let buf = h.term.backend().buffer();
+    let y = line_rows(&h)[0];
     assert_eq!(
-        h.app.cfg.theme.separator,
-        ratatui::style::Color::Rgb(255, 0, 0)
+        buf[(10, y)].fg,
+        h.app.cfg.theme.separator(100, yayata::config::truecolor())
     );
 }
